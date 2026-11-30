@@ -8,6 +8,8 @@ import {
 } from '@nestjs/common';
 import { FastifyReply } from 'fastify';
 
+import { isDatabaseUnavailable } from '@/core/database/postgres-errors';
+
 import { ApiException, ErrorCode } from './api-exception';
 
 export interface ErrorBody {
@@ -15,7 +17,11 @@ export interface ErrorBody {
   code: ErrorCode;
   message: string;
   details?: string[];
+  retryAfterSeconds?: number;
 }
+
+/** What is actually sent: the fixed shape plus an ApiException's `extra` fields. */
+type SentErrorBody = ErrorBody & Record<string, unknown>;
 
 const DEFAULT_CODES: Partial<Record<number, ErrorCode>> = {
   [HttpStatus.BAD_REQUEST]: 'bad_request',
@@ -42,17 +48,27 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const reply = host.switchToHttp().getResponse<FastifyReply>();
     const body = this.toBody(exception);
 
+    // RFC 9110 §10.2.3: delay-seconds form. Clients/proxies honour it without knowing our JSON.
+    if (body.retryAfterSeconds !== undefined) {
+      void reply.header('Retry-After', String(body.retryAfterSeconds));
+    }
+
     void reply.status(body.statusCode).send(body);
   }
 
-  private toBody(exception: unknown): ErrorBody {
+  private toBody(exception: unknown): SentErrorBody {
     if (exception instanceof ApiException) {
-      return {
+      const base: SentErrorBody = {
         statusCode: exception.getStatus(),
         code: exception.code,
         message: exception.message,
         ...(exception.details && { details: exception.details }),
+        ...(exception.retryAfterSeconds !== undefined && {
+          retryAfterSeconds: exception.retryAfterSeconds,
+        }),
       };
+
+      return { ...exception.extra, ...base };
     }
 
     if (exception instanceof HttpException) {
@@ -71,15 +87,26 @@ export class HttpExceptionFilter implements ExceptionFilter {
       exception instanceof Error ? exception.stack : String(exception),
     );
 
-    const statusCode =
-      exception instanceof HttpException
-        ? exception.getStatus()
-        : HttpStatus.INTERNAL_SERVER_ERROR;
+    const statusCode = this.serverErrorStatus(exception);
 
     return {
       statusCode,
       code: DEFAULT_CODES[statusCode] ?? 'internal_error',
       message: 'Internal server error',
     };
+  }
+
+  private serverErrorStatus(exception: unknown): number {
+    if (exception instanceof HttpException) {
+      return exception.getStatus();
+    }
+
+    // DB unreachable is a dependency outage (retryable 503), not a bug in our code (500).
+    // Constraint violations etc. are not matched and stay 500 unless a service handles them.
+    if (isDatabaseUnavailable(exception)) {
+      return HttpStatus.SERVICE_UNAVAILABLE;
+    }
+
+    return HttpStatus.INTERNAL_SERVER_ERROR;
   }
 }

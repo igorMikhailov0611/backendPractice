@@ -28,4 +28,11 @@ export class ErrorResponseDto implements ErrorBody {
     example: ['email must be a valid email address'],
   })
   details?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      'Seconds to wait before retrying (429/503). Also sent as the `Retry-After` header.',
+    example: 60,
+  })
+  retryAfterSeconds?: number;
 }

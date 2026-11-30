@@ -22,6 +22,6 @@ export const createValidationPipe = () =>
         HttpStatus.BAD_REQUEST,
         'bad_request',
         'Validation failed',
-        collectMessages(errors),
+        { details: collectMessages(errors) },
       ),
   });
