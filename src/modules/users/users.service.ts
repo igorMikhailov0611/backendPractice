@@ -29,6 +29,17 @@ export class UsersService {
     return this.users.findOneBy({ id });
   }
 
+  /**
+   * `SELECT id, status` only, for the per-request access check (plan A6). It runs on every
+   * protected request, so it never loads the password hash or anything else it doesn't need.
+   */
+  findStatusById(id: string): Promise<Pick<User, 'id' | 'status'> | null> {
+    return this.users.findOne({
+      where: { id },
+      select: { id: true, status: true },
+    });
+  }
+
   /** pending → active, after a successful registration confirmation. */
   async activate(id: string): Promise<void> {
     await this.users.update(id, { status: UserStatus.Active });
