@@ -9,6 +9,7 @@ import { AuthController } from './auth.controller';
 import { AuthCookies } from './auth-cookies.service';
 import { ChallengeSecrets } from './challenge-secrets.service';
 import { RegistrationChallenge } from './entities/registration-challenge.entity';
+import { LoginService } from './login.service';
 import { PasswordHasher } from './password-hasher.service';
 import { RegistrationService } from './registration.service';
 import { TokenService } from './token.service';
@@ -29,6 +30,7 @@ import { TokenService } from './token.service';
     RegistrationService,
     TokenService,
     AuthCookies,
+    LoginService,
   ],
 })
 export class AuthModule {}

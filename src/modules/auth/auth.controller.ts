@@ -12,24 +12,32 @@ import {
   ApiBody,
   ApiConflictResponse,
   ApiCreatedResponse,
+  ApiNoContentResponse,
   ApiOkResponse,
   ApiOperation,
   ApiServiceUnavailableResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { FastifyReply } from 'fastify';
 
 import { ErrorResponseDto } from '@/core/http/error-response.dto';
-import { RegistrationThrottle } from '@/core/throttler/throttler.decorators';
+import {
+  AuthThrottle,
+  RegistrationThrottle,
+} from '@/core/throttler/throttler.decorators';
 
+import { AuthCookies } from './auth-cookies.service';
 import { Public } from './decorators/public.decorator';
 import { ConfirmRegistrationDto } from './dto/confirm-registration.dto';
+import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { ConfirmationRequiredDto } from './dto/confirmation-required.dto';
 import { RegisteredUserDto } from './dto/registered-user.dto';
 import { ResendRegistrationDto } from './dto/resend-registration.dto';
+import { LoginService } from './login.service';
 import {
   RegistrationResult,
   RegistrationService,
@@ -38,7 +46,11 @@ import {
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly registration: RegistrationService) {}
+  constructor(
+    private readonly registration: RegistrationService,
+    private readonly loginService: LoginService,
+    private readonly cookies: AuthCookies,
+  ) {}
 
   /**
    * Guest-only operation, so @Public(). The body is validated and normalized by the global
@@ -187,5 +199,51 @@ export class AuthController {
   @HttpCode(HttpStatus.ACCEPTED)
   resend(@Body() dto: ResendRegistrationDto): Promise<ConfirmationRequiredDto> {
     return this.registration.resend(dto);
+  }
+
+  /**
+   * Email + password → 204 with the access_token and refresh_token cookies, no body.
+   * The JWTs never appear in JSON: page JavaScript can't read them (mentor 1.3.3).
+   * Every failure is the same 401 invalid_credentials, so it can't reveal which emails exist.
+   * The response is sent with cookies only after both tokens are signed: a signing failure is
+   * 503 with no Set-Cookie at all.
+   */
+  @ApiOperation({
+    summary: 'Log in with email + password',
+    description:
+      'On success the session is set as two HttpOnly cookies; the body is empty.',
+  })
+  @ApiNoContentResponse({
+    description:
+      'Logged in. Set-Cookie: access_token (15 min) and refresh_token (30 days, Path=/auth/refresh).',
+  })
+  @ApiBadRequestResponse({
+    type: ErrorResponseDto,
+    description:
+      'Malformed body: invalid email, empty password, unknown fields.',
+  })
+  @ApiUnauthorizedResponse({
+    type: ErrorResponseDto,
+    description:
+      'invalid_credentials: unknown email, wrong password or inactive account. One answer for all.',
+  })
+  @ApiTooManyRequestsResponse({
+    type: ErrorResponseDto,
+    description: 'More than AUTH_RATE_LIMIT requests per minute from this IP.',
+  })
+  @ApiServiceUnavailableResponse({
+    type: ErrorResponseDto,
+    description: 'Tokens could not be issued. No cookies were set.',
+  })
+  @Public()
+  @AuthThrottle()
+  @Post('login')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async login(
+    @Body() dto: LoginDto,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<void> {
+    const tokens = await this.loginService.login(dto);
+    this.cookies.setAuthCookies(reply, tokens);
   }
 }

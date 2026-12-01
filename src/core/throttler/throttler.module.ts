@@ -9,6 +9,8 @@ import { ConfigModule } from '@/core/config/config.module';
 import { ConfigService } from '@/core/config/config.service';
 
 import {
+  AUTH_THROTTLE_KEY,
+  AUTH_THROTTLER,
   REGISTRATION_THROTTLE_KEY,
   REGISTRATION_THROTTLER,
 } from './throttler.decorators';
@@ -36,6 +38,17 @@ import {
             limit: Number(config.get('REGISTRATION_RATE_LIMIT')),
             skipIf: (context) =>
               !reflector.getAllAndOverride<boolean>(REGISTRATION_THROTTLE_KEY, [
+                context.getHandler(),
+                context.getClass(),
+              ]),
+          },
+          // Applies only to routes marked with @AuthThrottle() (login, refresh).
+          {
+            name: AUTH_THROTTLER,
+            ttl: 60_000,
+            limit: Number(config.get('AUTH_RATE_LIMIT')),
+            skipIf: (context) =>
+              !reflector.getAllAndOverride<boolean>(AUTH_THROTTLE_KEY, [
                 context.getHandler(),
                 context.getClass(),
               ]),
