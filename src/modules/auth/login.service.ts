@@ -8,6 +8,7 @@ import { User, UserStatus } from '@/modules/users/entities/user.entity';
 import { UsersService } from '@/modules/users/users.service';
 
 import { LoginDto } from './dto/login.dto';
+import { LoginFailures } from './login-failures.service';
 import { PasswordHasher } from './password-hasher.service';
 import { TokenPair, TokenService } from './token.service';
 
@@ -39,6 +40,7 @@ export class LoginService implements OnModuleInit {
     private readonly hasher: PasswordHasher,
     private readonly tokens: TokenService,
     private readonly config: ConfigService,
+    private readonly failures: LoginFailures,
   ) {}
 
   /**
@@ -51,9 +53,24 @@ export class LoginService implements OnModuleInit {
     );
   }
 
-  async login(dto: LoginDto): Promise<TokenPair> {
+  /**
+   * Order matters (plan B "Login" step 2): the (email, IP) limit runs before Argon2, so a
+   * blocked pair costs no hashing and gets 429 whether or not the password is right.
+   */
+  async login(dto: LoginDto, ip: string): Promise<TokenPair> {
+    if (await this.failures.isBlocked(dto.email, ip)) {
+      throw new ApiException(
+        HttpStatus.TOO_MANY_REQUESTS,
+        'rate_limit_exceeded',
+        'Too many failed login attempts. Try again later.',
+      );
+    }
+
     const user = await this.checkCredentials(dto.email, dto.password);
-    if (!user) throw invalidCredentials();
+    if (!user) {
+      await this.failures.record(dto.email, ip);
+      throw invalidCredentials();
+    }
 
     if (
       String(this.config.get('LOGIN_EMAIL_CONFIRMATION_ENABLED')) === 'true'

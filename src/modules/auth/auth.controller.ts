@@ -3,6 +3,7 @@ import {
   Controller,
   HttpCode,
   HttpStatus,
+  Ip,
   Post,
   Res,
 } from '@nestjs/common';
@@ -229,7 +230,9 @@ export class AuthController {
   })
   @ApiTooManyRequestsResponse({
     type: ErrorResponseDto,
-    description: 'More than AUTH_RATE_LIMIT requests per minute from this IP.',
+    description:
+      'More than AUTH_RATE_LIMIT requests per minute from this IP, or 5 failed logins for this ' +
+      'email from this IP in the last 15 minutes (refused even with the right password).',
   })
   @ApiServiceUnavailableResponse({
     type: ErrorResponseDto,
@@ -241,9 +244,12 @@ export class AuthController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async login(
     @Body() dto: LoginDto,
+    // Fastify's request.ip: the TCP peer address. Behind a reverse proxy this would be the
+    // proxy's IP for everyone until `trustProxy` is configured (out of scope, plan A6).
+    @Ip() ip: string,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<void> {
-    const tokens = await this.loginService.login(dto);
+    const tokens = await this.loginService.login(dto, ip);
     this.cookies.setAuthCookies(reply, tokens);
   }
 }
