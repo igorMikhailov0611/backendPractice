@@ -23,4 +23,7 @@ process.env.THROTTLE_GLOBAL_LIMIT = '1000';
 process.env.REGISTRATION_RATE_LIMIT = '1000';
 process.env.AUTH_RATE_LIMIT = '1000';
 
+// A fixed allowlist, independent of the developer's .env, for the CSRF tests.
+process.env.TRUSTED_ORIGINS = 'https://app.e2e.test';
+
 process.env.API_DOCS_ENABLED = 'false';

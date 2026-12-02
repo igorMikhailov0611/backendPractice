@@ -12,6 +12,7 @@ import { ChallengeSecrets } from './challenge-secrets.service';
 import { RegistrationChallenge } from './entities/registration-challenge.entity';
 import { LoginFailure } from './entities/login-failure.entity';
 import { AccessTokenGuard } from './guards/access-token.guard';
+import { CsrfGuard } from './guards/csrf.guard';
 import { LoginFailures } from './login-failures.service';
 import { LoginService } from './login.service';
 import { PasswordHasher } from './password-hasher.service';
@@ -39,8 +40,10 @@ import { TokenService } from './token.service';
     LoginFailures,
     RefreshService,
     // Global, default-deny. Global guards run in registration order: ThrottlerModule's
-    // (imported earlier in AppModule) → this one → CsrfGuard (step 9) — spec §1: JWT → status → CSRF.
+    // (imported earlier in AppModule) → AccessTokenGuard → CsrfGuard — spec §1: JWT → status → CSRF.
+    // Keep these two in this order.
     { provide: APP_GUARD, useClass: AccessTokenGuard },
+    { provide: APP_GUARD, useClass: CsrfGuard },
   ],
 })
 export class AuthModule {}
