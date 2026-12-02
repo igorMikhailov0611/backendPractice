@@ -34,12 +34,14 @@ import {
 
 import { AuthCookies } from './auth-cookies.service';
 import { Public } from './decorators/public.decorator';
+import { ConfirmLoginDto } from './dto/confirm-login.dto';
 import { ConfirmRegistrationDto } from './dto/confirm-registration.dto';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { ConfirmationRequiredDto } from './dto/confirmation-required.dto';
 import { RegisteredUserDto } from './dto/registered-user.dto';
 import { ResendRegistrationDto } from './dto/resend-registration.dto';
+import { LoginConfirmationService } from './login-confirmation.service';
 import { LoginService } from './login.service';
 import { RefreshService } from './refresh.service';
 import {
@@ -58,6 +60,7 @@ export class AuthController {
     private readonly loginService: LoginService,
     private readonly cookies: AuthCookies,
     private readonly refreshService: RefreshService,
+    private readonly loginConfirmation: LoginConfirmationService,
   ) {}
 
   /**
@@ -276,6 +279,72 @@ export class AuthController {
       return result.body;
     }
     this.cookies.setAuthCookies(reply, result.tokens);
+  }
+
+  /**
+   * The email step of a login: `{ attemptId, code }` or `{ token: "attemptId.secret" }` → 204 + both
+   * cookies, no body (mentor 1.3.2). The cookies are set only after the attempt is committed as
+   * `confirmed`; if signing or the commit fails → 503, no Set-Cookie, and the attempt can be retried.
+   * No @AuthThrottle(): mentor 1.6 limits login and refresh by IP. Guessing here is capped by the
+   * 5-attempt counter per attempt (plus the global default throttler).
+   */
+  @ApiOperation({
+    summary: 'Confirm a login with the emailed code or link',
+    description:
+      'Send exactly one of `{ attemptId, code }` (OTP) or `{ token }` (magic link, `attemptId.secret`).',
+  })
+  @ApiBody({
+    type: ConfirmLoginDto,
+    examples: {
+      otp: {
+        summary: 'OTP code',
+        value: {
+          attemptId: '3f2b8c1e-9d4a-4c6b-8e7f-1a2b3c4d5e6f',
+          code: '123456',
+        },
+      },
+      magicLink: {
+        summary: 'Magic-link token',
+        value: {
+          token:
+            '3f2b8c1e-9d4a-4c6b-8e7f-1a2b3c4d5e6f.q3Jd0Yb8kC1xZr7mW2nE5tLp9sVa4uHf6gKi0oNyR8c',
+        },
+      },
+    },
+  })
+  @ApiNoContentResponse({
+    description:
+      'Logged in. Set-Cookie: access_token (15 min) and refresh_token (30 days, Path=/auth/refresh).',
+  })
+  @ApiBadRequestResponse({
+    type: ErrorResponseDto,
+    description:
+      'Malformed body, or a wrong, expired, replaced, already used or unknown code/link. One generic answer.',
+  })
+  @ApiUnauthorizedResponse({
+    type: ErrorResponseDto,
+    description:
+      'invalid_credentials: the account stopped being active. The attempt is closed.',
+  })
+  @ApiTooManyRequestsResponse({
+    type: ErrorResponseDto,
+    description:
+      '5 wrong codes for this attempt: even the right code is refused. Log in again with the password.',
+  })
+  @ApiServiceUnavailableResponse({
+    type: ErrorResponseDto,
+    description:
+      'Database unavailable or tokens could not be issued. No cookies; the same code can be retried.',
+  })
+  @Public()
+  @Post('login/confirm')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async confirmLogin(
+    @Body() dto: ConfirmLoginDto,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<void> {
+    const tokens = await this.loginConfirmation.confirm(dto);
+    this.cookies.setAuthCookies(reply, tokens);
   }
 
   /**
