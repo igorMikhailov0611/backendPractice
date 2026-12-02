@@ -15,6 +15,7 @@ import { AccessTokenGuard } from './guards/access-token.guard';
 import { LoginFailures } from './login-failures.service';
 import { LoginService } from './login.service';
 import { PasswordHasher } from './password-hasher.service';
+import { RefreshService } from './refresh.service';
 import { RegistrationService } from './registration.service';
 import { TokenService } from './token.service';
 
@@ -36,6 +37,7 @@ import { TokenService } from './token.service';
     AuthCookies,
     LoginService,
     LoginFailures,
+    RefreshService,
     // Global, default-deny. Global guards run in registration order: ThrottlerModule's
     // (imported earlier in AppModule) → this one → CsrfGuard (step 9) — spec §1: JWT → status → CSRF.
     { provide: APP_GUARD, useClass: AccessTokenGuard },

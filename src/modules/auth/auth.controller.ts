@@ -4,7 +4,9 @@ import {
   HttpCode,
   HttpStatus,
   Ip,
+  Logger,
   Post,
+  Req,
   Res,
 } from '@nestjs/common';
 import {
@@ -22,7 +24,7 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import type { FastifyReply } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { ErrorResponseDto } from '@/core/http/error-response.dto';
 import {
@@ -39,18 +41,23 @@ import { ConfirmationRequiredDto } from './dto/confirmation-required.dto';
 import { RegisteredUserDto } from './dto/registered-user.dto';
 import { ResendRegistrationDto } from './dto/resend-registration.dto';
 import { LoginService } from './login.service';
+import { RefreshService } from './refresh.service';
 import {
   RegistrationResult,
   RegistrationService,
 } from './registration.service';
+import { REFRESH_TOKEN_COOKIE } from './token.constants';
 
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
+  private readonly logger = new Logger(AuthController.name);
+
   constructor(
     private readonly registration: RegistrationService,
     private readonly loginService: LoginService,
     private readonly cookies: AuthCookies,
+    private readonly refreshService: RefreshService,
   ) {}
 
   /**
@@ -251,5 +258,76 @@ export class AuthController {
   ): Promise<void> {
     const tokens = await this.loginService.login(dto, ip);
     this.cookies.setAuthCookies(reply, tokens);
+  }
+
+  /**
+   * Refresh cookie → a new access + refresh pair (both TTLs restart) → 204, no body.
+   * @Public(): the access token is usually already expired when this is called, that's the point.
+   * The refresh cookie has Path=/auth/refresh, so the browser sends it here and nowhere else.
+   * Every failure is the same 401 invalid_session; a signing failure is 503 with no Set-Cookie.
+   */
+  @ApiOperation({
+    summary: 'Rotate the session tokens',
+    description:
+      'Reads only the refresh_token cookie. Nothing is stored server-side: the previous refresh ' +
+      'token stays valid until its own expiry (stateless contract).',
+  })
+  @ApiNoContentResponse({
+    description:
+      'New pair issued. Set-Cookie: access_token (15 min) and refresh_token (30 days, Path=/auth/refresh).',
+  })
+  @ApiUnauthorizedResponse({
+    type: ErrorResponseDto,
+    description:
+      'invalid_session: missing, invalid or expired refresh token, or the account is no longer active.',
+  })
+  @ApiTooManyRequestsResponse({
+    type: ErrorResponseDto,
+    description: 'More than AUTH_RATE_LIMIT requests per minute from this IP.',
+  })
+  @ApiServiceUnavailableResponse({
+    type: ErrorResponseDto,
+    description:
+      'Database unavailable or tokens could not be issued. No cookies were set.',
+  })
+  @Public()
+  @AuthThrottle()
+  @Post('refresh')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async refresh(
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<void> {
+    const tokens = await this.refreshService.refresh(
+      request.cookies[REFRESH_TOKEN_COOKIE],
+      request.id,
+    );
+    this.cookies.setAuthCookies(reply, tokens);
+  }
+
+  /**
+   * Always 204 and always clears both cookies, with or without a session: logging out must work
+   * even with an expired access token, and repeating it is harmless (idempotent).
+   * Only this browser forgets the tokens; a copied token stays valid until `exp` (stateless contract).
+   * A mutating POST, so the CSRF guard (step 9) will apply: a foreign site can't log the user out.
+   */
+  @ApiOperation({
+    summary: 'Log out',
+    description:
+      'Clears the access_token and refresh_token cookies. No server-side state is changed.',
+  })
+  @ApiNoContentResponse({
+    description:
+      'Both cookies cleared (Set-Cookie with Max-Age=0 / past Expires).',
+  })
+  @Public()
+  @Post('logout')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  logout(
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): void {
+    this.cookies.clearAuthCookies(reply);
+    this.logger.log(`logout requestId=${request.id}`);
   }
 }
