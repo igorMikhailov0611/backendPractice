@@ -215,15 +215,25 @@ export class AuthController {
    * Every failure is the same 401 invalid_credentials, so it can't reveal which emails exist.
    * The response is sent with cookies only after both tokens are signed: a signing failure is
    * 503 with no Set-Cookie at all.
+   *
+   * Confirmation ON (LOGIN_EMAIL_CONFIRMATION_ENABLED): 202 + `{ confirmationRequired, attemptId, … }`
+   * and NO cookies; the session comes from POST /auth/login/confirm. @HttpCode sets 204 before the
+   * handler runs, so `reply.status(202)` here overrides it (same trick as register's 201/202).
    */
   @ApiOperation({
     summary: 'Log in with email + password',
     description:
-      'On success the session is set as two HttpOnly cookies; the body is empty.',
+      'Confirmation OFF: the session is set as two HttpOnly cookies, the body is empty (204). ' +
+      'Confirmation ON (server setting): a code or link is emailed, no cookies yet (202).',
   })
   @ApiNoContentResponse({
     description:
       'Logged in. Set-Cookie: access_token (15 min) and refresh_token (30 days, Path=/auth/refresh).',
+  })
+  @ApiAcceptedResponse({
+    type: ConfirmationRequiredDto,
+    description:
+      'Password OK, an email step is required. A code or link was emailed; the secret is never in the response.',
   })
   @ApiBadRequestResponse({
     type: ErrorResponseDto,
@@ -243,7 +253,10 @@ export class AuthController {
   })
   @ApiServiceUnavailableResponse({
     type: ErrorResponseDto,
-    description: 'Tokens could not be issued. No cookies were set.',
+    description:
+      'Tokens could not be issued (no cookies set), or the login email could not be sent. ' +
+      'In the email case the body also has `confirmationRequired`, `method` and `attemptId`: ' +
+      'the attempt is kept, retry via resend after `retryAfterSeconds`.',
   })
   @Public()
   @AuthThrottle()
@@ -255,9 +268,14 @@ export class AuthController {
     // proxy's IP for everyone until `trustProxy` is configured (out of scope, plan A6).
     @Ip() ip: string,
     @Res({ passthrough: true }) reply: FastifyReply,
-  ): Promise<void> {
-    const tokens = await this.loginService.login(dto, ip);
-    this.cookies.setAuthCookies(reply, tokens);
+  ): Promise<ConfirmationRequiredDto | void> {
+    const result = await this.loginService.login(dto, ip);
+
+    if (result.kind === 'confirmation_required') {
+      reply.status(HttpStatus.ACCEPTED);
+      return result.body;
+    }
+    this.cookies.setAuthCookies(reply, result.tokens);
   }
 
   /**

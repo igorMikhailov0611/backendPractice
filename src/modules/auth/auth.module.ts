@@ -10,6 +10,7 @@ import { AuthController } from './auth.controller';
 import { AuthCookies } from './auth-cookies.service';
 import { ChallengeSecrets } from './challenge-secrets.service';
 import { RegistrationChallenge } from './entities/registration-challenge.entity';
+import { LoginChallenge } from './entities/login-challenge.entity';
 import { LoginFailure } from './entities/login-failure.entity';
 import { AccessTokenGuard } from './guards/access-token.guard';
 import { CsrfGuard } from './guards/csrf.guard';
@@ -22,7 +23,11 @@ import { TokenService } from './token.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([RegistrationChallenge, LoginFailure]),
+    TypeOrmModule.forFeature([
+      RegistrationChallenge,
+      LoginFailure,
+      LoginChallenge,
+    ]),
     // No module-wide defaults: every sign/verify passes its own secret, so the
     // access key can never be used for a refresh token by accident.
     JwtModule.register({}),

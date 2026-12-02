@@ -61,6 +61,40 @@ export class MailService {
     });
   }
 
+  /** Login email step (mentor's auth doc §1.3.1). Same TTL as registration. */
+  sendLoginOtp(to: string, code: string): Promise<void> {
+    return this.send({
+      to,
+      subject: 'Your login code',
+      text: [
+        `Your login code: ${code}`,
+        '',
+        `It expires in ${TTL_MINUTES} minutes.`,
+        'If you did not try to log in, change your password.',
+      ].join('\n'),
+    });
+  }
+
+  /**
+   * `token` is `<attemptId>.<secret>` (plan "Where login differs"). Fragment, not query, for the same
+   * reason as registration: it never reaches a server log or a Referer header.
+   */
+  sendLoginMagicLink(to: string, token: string): Promise<void> {
+    const link = `${this.config.get('FRONTEND_BASE_URL')}/login/confirm#token=${token}`;
+
+    return this.send({
+      to,
+      subject: 'Your login link',
+      text: [
+        'Open this link to finish logging in:',
+        link,
+        '',
+        `It expires in ${TTL_MINUTES} minutes and works once.`,
+        'If you did not try to log in, change your password.',
+      ].join('\n'),
+    });
+  }
+
   private async send(mail: Mail): Promise<void> {
     try {
       await this.transport.sendMail({

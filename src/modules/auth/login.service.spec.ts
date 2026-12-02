@@ -1,19 +1,40 @@
 import { HttpStatus } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { ConfigService } from '@/core/config/config.service';
 import { ApiException } from '@/core/http/api-exception';
+import { MailDeliveryError } from '@/modules/mail/mail-delivery.error';
+import { MailService } from '@/modules/mail/mail.service';
 import { User, UserStatus } from '@/modules/users/entities/user.entity';
 import { UsersService } from '@/modules/users/users.service';
 
+import { ChallengeSecrets } from './challenge-secrets.service';
+import {
+  LoginChallenge,
+  LoginChallengeConsumedReason,
+} from './entities/login-challenge.entity';
+import { ChallengeMethod } from './entities/registration-challenge.entity';
 import { LoginFailures } from './login-failures.service';
 import { LoginService } from './login.service';
 import { PasswordHasher } from './password-hasher.service';
 import { TokenService } from './token.service';
 
+// @Transactional() needs a real DataSource. In unit tests it becomes a no-op decorator.
+jest.mock('typeorm-transactional', () => ({
+  Transactional: () => () => undefined,
+}));
+
 describe('LoginService', () => {
   let service: LoginService;
-  const users = { findByEmail: jest.fn() };
+  const users = { findByEmail: jest.fn(), lockById: jest.fn() };
+  const challenges = { findOne: jest.fn(), save: jest.fn(), create: jest.fn() };
+  const secrets = {
+    generateOtp: jest.fn(),
+    generateMagicToken: jest.fn(),
+    hmac: jest.fn(),
+  };
+  const mail = { sendLoginOtp: jest.fn(), sendLoginMagicLink: jest.fn() };
   const hasher = { hash: jest.fn(), verify: jest.fn() };
   const tokens = { signPair: jest.fn() };
   const failures = { isBlocked: jest.fn(), record: jest.fn() };
@@ -54,6 +75,9 @@ describe('LoginService', () => {
         { provide: PasswordHasher, useValue: hasher },
         { provide: TokenService, useValue: tokens },
         { provide: LoginFailures, useValue: failures },
+        { provide: getRepositoryToken(LoginChallenge), useValue: challenges },
+        { provide: ChallengeSecrets, useValue: secrets },
+        { provide: MailService, useValue: mail },
         { provide: ConfigService, useValue: { get: (k: string) => config[k] } },
       ],
     }).compile();
@@ -71,7 +95,10 @@ describe('LoginService', () => {
       users.findByEmail.mockResolvedValue(user(UserStatus.Active));
       hasher.verify.mockResolvedValue(true);
 
-      await expect(service.login(dto, IP)).resolves.toBe(PAIR);
+      await expect(service.login(dto, IP)).resolves.toEqual({
+        kind: 'session',
+        tokens: PAIR,
+      });
       expect(hasher.verify).toHaveBeenCalledWith(
         '$argon2id$real',
         dto.password,
@@ -211,14 +238,155 @@ describe('LoginService', () => {
     await expect(service.login(dto, IP)).rejects.toBe(unavailable);
   });
 
-  it('confirmation ON (not built yet): fails closed with 503, no tokens', async () => {
-    config.LOGIN_EMAIL_CONFIRMATION_ENABLED = true;
-    users.findByEmail.mockResolvedValue(user(UserStatus.Active));
-    hasher.verify.mockResolvedValue(true);
+  describe('confirmation ON', () => {
+    const ACTIVE = user(UserStatus.Active);
+    const NEW_ID = 'att-new';
 
-    const error = await failure();
+    beforeEach(() => {
+      config.LOGIN_EMAIL_CONFIRMATION_ENABLED = true;
+      config.LOGIN_EMAIL_CONFIRMATION_METHOD = 'otp';
+      users.findByEmail.mockResolvedValue(ACTIVE);
+      hasher.verify.mockResolvedValue(true);
+      users.lockById.mockResolvedValue(ACTIVE);
+      challenges.findOne.mockResolvedValue(null);
+      challenges.create.mockImplementation((data: object) => ({ ...data }));
+      challenges.save.mockImplementation((row: Partial<LoginChallenge>) =>
+        Promise.resolve(row.id ? row : { ...row, id: NEW_ID }),
+      );
+      secrets.generateOtp.mockReturnValue('042137');
+      secrets.generateMagicToken.mockReturnValue('SECRET43');
+      secrets.hmac.mockReturnValue('a'.repeat(64));
+      mail.sendLoginOtp.mockResolvedValue(undefined);
+      mail.sendLoginMagicLink.mockResolvedValue(undefined);
+    });
 
-    expect(error.getStatus()).toBe(HttpStatus.SERVICE_UNAVAILABLE);
-    expect(tokens.signPair).not.toHaveBeenCalled();
+    it('OTP: 202 body, the HMAC is stored, the raw code goes only to the email', async () => {
+      const result = await service.login(dto, IP);
+
+      expect(result).toEqual({
+        kind: 'confirmation_required',
+        body: {
+          confirmationRequired: true,
+          method: ChallengeMethod.Otp,
+          attemptId: NEW_ID,
+          expiresInSeconds: 600,
+          resendAfterSeconds: 60,
+        },
+      });
+      expect(JSON.stringify(result)).not.toContain('042137');
+      expect(challenges.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'u1',
+          method: ChallengeMethod.Otp,
+          secretHash: 'a'.repeat(64),
+        }),
+      );
+      expect(mail.sendLoginOtp).toHaveBeenCalledWith(dto.email, '042137');
+      expect(tokens.signPair).not.toHaveBeenCalled();
+    });
+
+    it('magic link: the emailed token is attemptId.secret', async () => {
+      config.LOGIN_EMAIL_CONFIRMATION_METHOD = 'magic_link';
+
+      await service.login(dto, IP);
+
+      expect(mail.sendLoginMagicLink).toHaveBeenCalledWith(
+        dto.email,
+        `${NEW_ID}.SECRET43`,
+      );
+      expect(secrets.hmac).toHaveBeenCalledWith('SECRET43');
+    });
+
+    it('locks the users row BEFORE the live challenge', async () => {
+      await service.login(dto, IP);
+
+      expect(users.lockById).toHaveBeenCalledWith('u1');
+      expect(users.lockById.mock.invocationCallOrder[0]).toBeLessThan(
+        challenges.findOne.mock.invocationCallOrder[0],
+      );
+      expect(challenges.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({ lock: { mode: 'pessimistic_write' } }),
+      );
+    });
+
+    it('an older live attempt is marked replaced, before the new one is inserted', async () => {
+      const old = {
+        id: 'att-old',
+        lastSentAt: new Date(Date.now() - 120_000),
+        consumedAt: null,
+        consumedReason: null,
+      };
+      challenges.findOne.mockResolvedValue(old);
+
+      await service.login(dto, IP);
+
+      expect(challenges.save).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          id: 'att-old',
+          consumedReason: LoginChallengeConsumedReason.Replaced,
+          consumedAt: expect.any(Date) as Date,
+        }),
+      );
+      expect(challenges.save).toHaveBeenCalledTimes(2);
+    });
+
+    it('live attempt sent < 60 s ago: 429 + retryAfterSeconds, nothing written, no email', async () => {
+      challenges.findOne.mockResolvedValue({
+        id: 'att-old',
+        lastSentAt: new Date(Date.now() - 10_000),
+        consumedAt: null,
+      });
+
+      const error = await failure();
+
+      expect(error.getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
+      expect(error.retryAfterSeconds).toBeGreaterThan(0);
+      expect(error.retryAfterSeconds).toBeLessThanOrEqual(60);
+      expect(challenges.save).not.toHaveBeenCalled();
+      expect(mail.sendLoginOtp).not.toHaveBeenCalled();
+    });
+
+    it('user became inactive between the password check and the lock: 401, no email', async () => {
+      users.lockById.mockResolvedValue(user(UserStatus.Blocked));
+
+      const error = await failure();
+
+      expect(error.code).toBe('invalid_credentials');
+      expect(challenges.save).not.toHaveBeenCalled();
+      expect(mail.sendLoginOtp).not.toHaveBeenCalled();
+    });
+
+    it('SMTP failure: 503 with attemptId + retryAfterSeconds, the attempt is kept, no secret', async () => {
+      mail.sendLoginOtp.mockRejectedValue(new MailDeliveryError());
+
+      const error = await failure();
+
+      expect(error.getStatus()).toBe(HttpStatus.SERVICE_UNAVAILABLE);
+      expect(error.code).toBe('service_unavailable');
+      expect(error.extra).toEqual({
+        confirmationRequired: true,
+        method: ChallengeMethod.Otp,
+        attemptId: NEW_ID,
+      });
+      expect(error.retryAfterSeconds).toBe(60);
+      expect(JSON.stringify(error.extra)).not.toContain('042137');
+      // Saved once (the insert), never reset or deleted afterwards.
+      expect(challenges.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('a non-SMTP error from the mailer is not disguised as 503', async () => {
+      const bug = new TypeError('boom');
+      mail.sendLoginOtp.mockRejectedValue(bug);
+
+      await expect(service.login(dto, IP)).rejects.toBe(bug);
+    });
+
+    it('wrong password with confirmation ON: still the plain 401, no challenge', async () => {
+      hasher.verify.mockResolvedValue(false);
+
+      expect((await failure()).code).toBe('invalid_credentials');
+      expect(users.lockById).not.toHaveBeenCalled();
+    });
   });
 });

@@ -40,6 +40,18 @@ export class UsersService {
     });
   }
 
+  /**
+   * `SELECT … FOR UPDATE`: must run inside a `@Transactional()` caller, or the lock is released at once.
+   * Login uses this row as a per-user mutex (plan B "Login" 5.1): it exists even when no
+   * challenge row does yet, so two parallel logins can't both create one.
+   */
+  lockById(id: string): Promise<User | null> {
+    return this.users.findOne({
+      where: { id },
+      lock: { mode: 'pessimistic_write' },
+    });
+  }
+
   /** pending → active, after a successful registration confirmation. */
   async activate(id: string): Promise<void> {
     await this.users.update(id, { status: UserStatus.Active });
