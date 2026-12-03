@@ -47,9 +47,7 @@ export class CsrfGuard implements CanActivate {
     if (decision.allow) return true;
 
     // The Origin value is not logged: plan A8 logs ids and categories only.
-    this.logger.warn(
-      `csrf.rejected reason=${decision.reason} requestId=${request.id}`,
-    );
+    this.logger.warn(`csrf.rejected reason=${decision.reason}`);
     throw new ApiException(
       HttpStatus.FORBIDDEN,
       'csrf_rejected',

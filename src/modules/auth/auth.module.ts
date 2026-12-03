@@ -15,6 +15,7 @@ import { LoginFailure } from './entities/login-failure.entity';
 import { AccessTokenGuard } from './guards/access-token.guard';
 import { CsrfGuard } from './guards/csrf.guard';
 import { LoginConfirmationService } from './login-confirmation.service';
+import { LoginResendService } from './login-resend.service';
 import { LoginFailures } from './login-failures.service';
 import { LoginService } from './login.service';
 import { PasswordHasher } from './password-hasher.service';
@@ -44,6 +45,7 @@ import { TokenService } from './token.service';
     AuthCookies,
     LoginService,
     LoginConfirmationService,
+    LoginResendService,
     LoginFailures,
     RefreshService,
     // Global, default-deny. Global guards run in registration order: ThrottlerModule's

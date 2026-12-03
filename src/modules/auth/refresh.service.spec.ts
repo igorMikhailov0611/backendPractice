@@ -17,7 +17,6 @@ const CONFIG: Record<string, string> = {
   JWT_AUDIENCE: 'test-audience',
 };
 const USER_ID = '6f1c2d3e-0000-4000-8000-000000000042';
-const REQUEST_ID = 'req-1';
 
 describe('RefreshService', () => {
   let service: RefreshService;
@@ -52,7 +51,7 @@ describe('RefreshService', () => {
   /** Runs refresh expecting a 401; returns the error and the logged category. */
   async function rejection(token: string | undefined) {
     const error = (await service
-      .refresh(token, REQUEST_ID)
+      .refresh(token)
       .then(() => {
         throw new Error('refresh succeeded');
       })
@@ -64,7 +63,7 @@ describe('RefreshService', () => {
   it('valid refresh token + active user → a new pair for the same user', async () => {
     const { refreshToken } = await tokens.signPair(USER_ID);
 
-    const pair = await service.refresh(refreshToken, REQUEST_ID);
+    const pair = await service.refresh(refreshToken);
 
     await expect(tokens.verify(pair.accessToken, 'access')).resolves.toBe(
       USER_ID,
@@ -127,9 +126,7 @@ describe('RefreshService', () => {
     users.findStatusById.mockRejectedValue(dbDown);
     const { refreshToken } = await tokens.signPair(USER_ID);
 
-    await expect(service.refresh(refreshToken, REQUEST_ID)).rejects.toBe(
-      dbDown,
-    );
+    await expect(service.refresh(refreshToken)).rejects.toBe(dbDown);
   });
 
   it('the token never appears in the log line', async () => {
@@ -138,6 +135,7 @@ describe('RefreshService', () => {
     const { line } = await rejection(accessToken);
 
     expect(line).not.toContain(accessToken);
-    expect(line).toContain(`requestId=${REQUEST_ID}`);
+    // The request id is appended by AppLogger, not by the service (see app-logger.spec.ts).
+    expect(line).toBe('refresh.failed category=signature');
   });
 });

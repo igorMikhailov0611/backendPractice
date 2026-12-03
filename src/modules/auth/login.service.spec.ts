@@ -1,4 +1,4 @@
-import { HttpStatus } from '@nestjs/common';
+import { HttpStatus, Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
@@ -37,7 +37,12 @@ describe('LoginService', () => {
   const mail = { sendLoginOtp: jest.fn(), sendLoginMagicLink: jest.fn() };
   const hasher = { hash: jest.fn(), verify: jest.fn() };
   const tokens = { signPair: jest.fn() };
-  const failures = { isBlocked: jest.fn(), record: jest.fn() };
+  const failures = {
+    isBlocked: jest.fn(),
+    record: jest.fn(),
+    emailHash: jest.fn(),
+  };
+  const EMAIL_HASH = 'e'.repeat(64);
   let config: Record<string, unknown>;
 
   const IP = '203.0.113.7';
@@ -67,6 +72,7 @@ describe('LoginService', () => {
     hasher.hash.mockResolvedValue('$argon2id$dummy');
     tokens.signPair.mockResolvedValue(PAIR);
     failures.isBlocked.mockResolvedValue(false);
+    failures.emailHash.mockReturnValue(EMAIL_HASH);
 
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -104,6 +110,74 @@ describe('LoginService', () => {
         dto.password,
       );
       expect(tokens.signPair).toHaveBeenCalledWith('u1');
+    });
+  });
+
+  describe('audit log (mentor 1.5)', () => {
+    /** Every line the service logged in this test, as one string. */
+    const logged = () =>
+      [
+        ...(logSpy.mock.calls as unknown[][]),
+        ...(warnSpy.mock.calls as unknown[][]),
+      ]
+        .map((args) => String(args[0]))
+        .join('\n');
+    let logSpy: jest.SpyInstance;
+    let warnSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation();
+      warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it('direct login → login.succeeded with the user id', async () => {
+      users.findByEmail.mockResolvedValue(user(UserStatus.Active));
+      hasher.verify.mockResolvedValue(true);
+
+      await service.login(dto, IP);
+
+      expect(logged()).toContain('login.succeeded userId=u1');
+    });
+
+    it.each([
+      ['unknown_email', null, false],
+      ['wrong_password', UserStatus.Active, false],
+      ['user_inactive', UserStatus.Blocked, true],
+    ] as const)(
+      '%s → a login.failed line with that reason, never the email or password',
+      async (reason, status, passwordOk) => {
+        users.findByEmail.mockResolvedValue(status ? user(status) : null);
+        hasher.verify.mockResolvedValue(passwordOk);
+
+        await failure();
+
+        const out = logged();
+        expect(out).toMatch(new RegExp(`login\\.failed\\b.*reason=${reason}`));
+        expect(out).not.toContain(dto.email);
+        expect(out).not.toContain(dto.password);
+        expect(out).not.toContain('$argon2id$');
+      },
+    );
+
+    it('unknown email → identified by emailHash (there is no userId)', async () => {
+      users.findByEmail.mockResolvedValue(null);
+      hasher.verify.mockResolvedValue(false);
+
+      await failure();
+
+      expect(logged()).toContain(`emailHash=${EMAIL_HASH}`);
+    });
+
+    it('(email, IP) limit → login.rate_limited with the email hash, not the email', async () => {
+      failures.isBlocked.mockResolvedValue(true);
+
+      await failure();
+
+      expect(logged()).toContain(
+        `login.rate_limited limiter=email_ip emailHash=${EMAIL_HASH}`,
+      );
+      expect(logged()).not.toContain(dto.email);
     });
   });
 

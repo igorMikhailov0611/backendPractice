@@ -14,6 +14,8 @@ import { AppModule } from './core/app/app.module';
 import { ConfigService } from '@/core/config/config.service';
 import { parseTrustedOrigins } from '@/core/config/config.validation';
 import { setupApiDocs } from '@/core/docs/api-docs';
+import { AppLogger } from '@/core/logging/app-logger';
+import { registerRequestContext } from '@/core/logging/request-context';
 
 async function bootstrap() {
   initializeTransactionalContext({ storageDriver: StorageDriver.AUTO });
@@ -21,11 +23,23 @@ async function bootstrap() {
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
     new FastifyAdapter(),
+    // Config is only available once the app exists. Startup lines are held back until
+    // useLogger() below, so they also come out in the configured format.
+    { bufferLogs: true },
   );
+
+  // Must be the first hook: every guard, handler and filter below reads the request id from it.
+  registerRequestContext(app.getHttpAdapter().getInstance());
 
   await app.register(compression);
 
   const configService = app.get(ConfigService);
+
+  app.useLogger(
+    new AppLogger({
+      json: String(configService.get('LOG_JSON')) === 'true',
+    }),
+  );
 
   // Exact origins only: `*` is not allowed together with credentials (mentor 1.3.3).
   // X-CSRF-Protection must be allowed, or the preflight blocks every cross-origin POST.

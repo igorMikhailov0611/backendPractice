@@ -36,7 +36,7 @@ export class RefreshService {
 
   /**
    * Returns a fresh pair for the owner of `refreshToken`, or ends the request with
-   * `this.reject(requestId, category)` → 401 invalid_session.
+   * `this.reject(category)` → 401 invalid_session.
    *
    * Contract:
    * - `refreshToken` is the raw `refresh_token` cookie value, possibly undefined/empty;
@@ -45,21 +45,18 @@ export class RefreshService {
    * - `this.users.findStatusById(id)` returns `{ id, status }` or null;
    * - a DB failure must propagate (→ 503 via the global filter), never become a 401;
    * - `this.tokens.signPair(id)` throws its own 503 on a signing failure: let it propagate;
-   * - on success log `refresh.succeeded userId=… requestId=…`.
+   * - on success log `refresh.succeeded userId=…` (AppLogger appends the request id).
    */
-  async refresh(
-    refreshToken: string | undefined,
-    requestId: string,
-  ): Promise<TokenPair> {
+  async refresh(refreshToken: string | undefined): Promise<TokenPair> {
     if (!refreshToken) {
-      this.reject(requestId, 'missing');
+      this.reject('missing');
     }
 
     const userId = await this.tokens
       .verify(refreshToken, 'refresh')
       .catch((err) => {
         if (err instanceof TokenRejectedError) {
-          this.reject(requestId, err.category);
+          this.reject(err.category);
         }
         throw err;
       });
@@ -67,22 +64,18 @@ export class RefreshService {
     const user = await this.users.findStatusById(userId);
 
     if (!user || user.status !== UserStatus.Active) {
-      this.reject(requestId, 'user_inactive');
+      this.reject('user_inactive');
     }
 
     const tokenPair = await this.tokens.signPair(userId);
-    this.logger.log(
-      `refresh.succeeded userId=${userId} requestId=${requestId}`,
-    );
+    this.logger.log(`refresh.succeeded userId=${userId}`);
 
     return tokenPair;
   }
 
   /** Same single answer as the access guard: the client can't tell expired from blocked. */
-  private reject(requestId: string, category: RefreshRejectionCategory): never {
-    this.logger.warn(
-      `refresh.failed category=${category} requestId=${requestId}`,
-    );
+  private reject(category: RefreshRejectionCategory): never {
+    this.logger.warn(`refresh.failed category=${category}`);
     throw new ApiException(
       HttpStatus.UNAUTHORIZED,
       'invalid_session',

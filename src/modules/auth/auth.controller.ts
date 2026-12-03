@@ -14,7 +14,9 @@ import {
   ApiBadRequestResponse,
   ApiBody,
   ApiConflictResponse,
+  ApiCookieAuth,
   ApiCreatedResponse,
+  ApiForbiddenResponse,
   ApiNoContentResponse,
   ApiOkResponse,
   ApiOperation,
@@ -40,8 +42,10 @@ import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { ConfirmationRequiredDto } from './dto/confirmation-required.dto';
 import { RegisteredUserDto } from './dto/registered-user.dto';
+import { ResendLoginDto } from './dto/resend-login.dto';
 import { ResendRegistrationDto } from './dto/resend-registration.dto';
 import { LoginConfirmationService } from './login-confirmation.service';
+import { LoginResendService } from './login-resend.service';
 import { LoginService } from './login.service';
 import { RefreshService } from './refresh.service';
 import {
@@ -51,6 +55,12 @@ import {
 import { REFRESH_TOKEN_COOKIE } from './token.constants';
 
 @ApiTags('auth')
+// Class-level: applies to every route here (all are POSTs, so the global CsrfGuard checks them all).
+@ApiForbiddenResponse({
+  type: ErrorResponseDto,
+  description:
+    'csrf_rejected: the Origin is not trusted, or a cross-origin request lacks `X-CSRF-Protection: 1`.',
+})
 @Controller('auth')
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);
@@ -61,6 +71,7 @@ export class AuthController {
     private readonly cookies: AuthCookies,
     private readonly refreshService: RefreshService,
     private readonly loginConfirmation: LoginConfirmationService,
+    private readonly loginResend: LoginResendService,
   ) {}
 
   /**
@@ -348,6 +359,48 @@ export class AuthController {
   }
 
   /**
+   * Body: `{ attemptId }`. A new code/link for the SAME attempt and the same method; the old one stops
+   * working, the 10-minute TTL and the attempt counter restart (mentor 1.3.2 "Логика resend").
+   * An expired attempt can be resent; an exhausted one can not (429: the password is required again).
+   * No extra throttle, like confirm: the 60 s cooldown per attempt caps the emails per inbox, and the
+   * global default throttler caps requests per IP.
+   */
+  @ApiOperation({
+    summary: 'Resend the login code or link',
+    description:
+      'Replaces the secret of the attempt (the previous code/link stops working), restarts the ' +
+      '10-minute TTL and resets the attempt counter. Works for an expired attempt too.',
+  })
+  @ApiAcceptedResponse({
+    type: ConfirmationRequiredDto,
+    description:
+      'A new email is on its way. Same attemptId and method as before.',
+  })
+  @ApiBadRequestResponse({
+    type: ErrorResponseDto,
+    description:
+      'Malformed attemptId, or nothing to resend: unknown, replaced, already confirmed, or the account ' +
+      'is no longer active. One generic answer. Send the user back to login.',
+  })
+  @ApiTooManyRequestsResponse({
+    type: ErrorResponseDto,
+    description:
+      'Less than 60 s since the last email (`retryAfterSeconds` + `Retry-After`), or the attempt ' +
+      'is exhausted after 5 wrong codes (log in again with the password).',
+  })
+  @ApiServiceUnavailableResponse({
+    type: ErrorResponseDto,
+    description:
+      'Email not sent. The previous code no longer works; resend again after `Retry-After`.',
+  })
+  @Public()
+  @Post('login/resend')
+  @HttpCode(HttpStatus.ACCEPTED)
+  resendLogin(@Body() dto: ResendLoginDto): Promise<ConfirmationRequiredDto> {
+    return this.loginResend.resend(dto);
+  }
+
+  /**
    * Refresh cookie → a new access + refresh pair (both TTLs restart) → 204, no body.
    * @Public(): the access token is usually already expired when this is called, that's the point.
    * The refresh cookie has Path=/auth/refresh, so the browser sends it here and nowhere else.
@@ -377,6 +430,7 @@ export class AuthController {
     description:
       'Database unavailable or tokens could not be issued. No cookies were set.',
   })
+  @ApiCookieAuth(REFRESH_TOKEN_COOKIE)
   @Public()
   @AuthThrottle()
   @Post('refresh')
@@ -387,7 +441,6 @@ export class AuthController {
   ): Promise<void> {
     const tokens = await this.refreshService.refresh(
       request.cookies[REFRESH_TOKEN_COOKIE],
-      request.id,
     );
     this.cookies.setAuthCookies(reply, tokens);
   }
@@ -410,11 +463,8 @@ export class AuthController {
   @Public()
   @Post('logout')
   @HttpCode(HttpStatus.NO_CONTENT)
-  logout(
-    @Req() request: FastifyRequest,
-    @Res({ passthrough: true }) reply: FastifyReply,
-  ): void {
+  logout(@Res({ passthrough: true }) reply: FastifyReply): void {
     this.cookies.clearAuthCookies(reply);
-    this.logger.log(`logout requestId=${request.id}`);
+    this.logger.log('logout');
   }
 }

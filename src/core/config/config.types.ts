@@ -33,6 +33,9 @@ export interface Config {
   /** Serve the OpenAPI description + Swagger UI at /docs (mentor's doc §1.6). Off by default. */
   API_DOCS_ENABLED?: boolean;
 
+  /** One JSON object per log line (for a log collector) instead of Nest's coloured text. Off by default. */
+  LOG_JSON?: boolean;
+
   /**
    * Registration (spec §2 "Registration Flow")
    */

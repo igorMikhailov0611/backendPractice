@@ -83,6 +83,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
       }
     }
 
+    // A searchable audit event (mentor 1.5 "недоступность базы"), then the stack for debugging.
+    if (isDatabaseUnavailable(exception)) {
+      this.logger.error('db.unavailable');
+    }
     this.logger.error(
       exception instanceof Error ? exception.stack : String(exception),
     );

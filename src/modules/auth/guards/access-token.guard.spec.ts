@@ -199,11 +199,11 @@ describe('AccessTokenGuard', () => {
       expect(blocked.getResponse()).toEqual(missing.getResponse());
     });
 
-    it('logs the request id, never the token', async () => {
+    it('logs the category, never the token (AppLogger appends the request id)', async () => {
       const { refreshToken } = await tokens.signPair(USER_ID);
       const { line } = await rejection(withCookie(refreshToken).context);
 
-      expect(line).toContain('requestId=req-1');
+      expect(line).toBe('access.rejected category=signature');
       expect(line).not.toContain(refreshToken);
     });
   });

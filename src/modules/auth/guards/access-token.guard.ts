@@ -60,7 +60,7 @@ export class AccessTokenGuard implements CanActivate {
 
   /**
    * Returns the id of the user this request belongs to, or ends the request with
-   * `this.reject(request, category)`.
+   * `this.reject(category)`.
    *
    * Contract:
    * - the token comes ONLY from `request.cookies[ACCESS_TOKEN_COOKIE]`
@@ -75,20 +75,20 @@ export class AccessTokenGuard implements CanActivate {
       const token = request.cookies[ACCESS_TOKEN_COOKIE];
 
       if (!token) {
-        this.reject(request, 'missing');
+        this.reject('missing');
       }
 
       const userId = await this.tokens.verify(token, 'access');
 
       const user = await this.users.findStatusById(userId);
       if (!user || user.status !== UserStatus.Active) {
-        this.reject(request, 'user_inactive');
+        this.reject('user_inactive');
       }
 
       return user.id;
     } catch (err) {
       if (err instanceof TokenRejectedError) {
-        this.reject(request, err.category);
+        this.reject(err.category);
       }
       throw err;
     }
@@ -96,15 +96,10 @@ export class AccessTokenGuard implements CanActivate {
 
   /**
    * One response for every reason (spec §1): the client can't tell an expired token from a
-   * blocked account. The reason goes to the log with the request id, never the token itself.
+   * blocked account. The reason goes to the log (AppLogger adds the request id), never the token itself.
    */
-  private reject(
-    request: FastifyRequest,
-    category: AccessRejectionCategory,
-  ): never {
-    this.logger.warn(
-      `access.rejected category=${category} requestId=${request.id}`,
-    );
+  private reject(category: AccessRejectionCategory): never {
+    this.logger.warn(`access.rejected category=${category}`);
     throw new ApiException(
       HttpStatus.UNAUTHORIZED,
       'invalid_session',

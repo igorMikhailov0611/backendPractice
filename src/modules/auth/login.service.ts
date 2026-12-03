@@ -45,6 +45,15 @@ export type LoginResult =
   | { kind: 'session'; tokens: TokenPair }
   | { kind: 'confirmation_required'; body: ConfirmationRequiredDto };
 
+/**
+ * Outcome of the password step. The HTTP answer is the same 401 for every failure; the `reason`
+ * exists only for the audit log (mentor 1.5), so attacks can be investigated later.
+ */
+export type CredentialCheck =
+  | { ok: true; user: User }
+  | { ok: false; reason: 'unknown_email' }
+  | { ok: false; reason: 'wrong_password' | 'user_inactive'; user: User };
+
 /** Result of the locked transaction. Thrown as HTTP errors only after commit. */
 type NewAttemptOutcome =
   | { kind: 'user_inactive' }
@@ -93,6 +102,10 @@ export class LoginService implements OnModuleInit {
    */
   async login(dto: LoginDto, ip: string): Promise<LoginResult> {
     if (await this.failures.isBlocked(dto.email, ip)) {
+      // The user may not exist, so the irreversible email id, never the email (mentor 1.5).
+      this.logger.warn(
+        `login.rate_limited limiter=email_ip emailHash=${this.failures.emailHash(dto.email)}`,
+      );
       throw new ApiException(
         HttpStatus.TOO_MANY_REQUESTS,
         'rate_limit_exceeded',
@@ -100,11 +113,13 @@ export class LoginService implements OnModuleInit {
       );
     }
 
-    const user = await this.checkCredentials(dto.email, dto.password);
-    if (!user) {
+    const check = await this.checkCredentials(dto.email, dto.password);
+    if (!check.ok) {
       await this.failures.record(dto.email, ip);
+      this.logFailedLogin(dto.email, check);
       throw invalidCredentials();
     }
+    const { user } = check;
 
     if (this.confirmationEnabled()) {
       return {
@@ -113,7 +128,33 @@ export class LoginService implements OnModuleInit {
       };
     }
 
-    return { kind: 'session', tokens: await this.tokens.signPair(user.id) };
+    const tokens = await this.tokens.signPair(user.id);
+    this.logger.log(`login.succeeded userId=${user.id} method=password`);
+    return { kind: 'session', tokens };
+  }
+
+  /**
+   * One `login.failed` audit line per failed password step (mentor 1.5, plan A8).
+   * Allowed: event, reason, userId, emailHash, status. NEVER the email, the password or its hash.
+   * The request id is appended by AppLogger.
+   */
+  private logFailedLogin(
+    email: string,
+    check: Extract<CredentialCheck, { ok: false }>,
+  ): void {
+    if (check.reason === 'unknown_email') {
+      this.logger.warn(
+        `login.failed reason=unknown_email emailHash=${this.failures.emailHash(
+          email,
+        )}`,
+      );
+    } else {
+      this.logger.warn(
+        `login.failed reason=${check.reason} userId=${check.user.id} emailHash=${this.failures.emailHash(
+          email,
+        )} status=${check.user.status}`,
+      );
+    }
   }
 
   /**
@@ -269,8 +310,8 @@ export class LoginService implements OnModuleInit {
   }
 
   /**
-   * Returns the user only if the email exists, the password matches AND the user is active.
-   * Otherwise `null`; the caller turns every `null` into the same 401.
+   * `ok: true` only if the email exists, the password matches AND the user is active.
+   * Every `ok: false` becomes the same 401; the reason is for the log only.
    *
    * Every call must run exactly one Argon2 verify, whatever the outcome, so all
    * failures take the same time.
@@ -278,17 +319,19 @@ export class LoginService implements OnModuleInit {
   private async checkCredentials(
     email: string,
     password: string,
-  ): Promise<User | null> {
-    const validUser = await this.users.findByEmail(email);
+  ): Promise<CredentialCheck> {
+    const user = await this.users.findByEmail(email);
 
-    const ok = validUser
-      ? await this.hasher.verify(validUser.passwordHash, password)
-      : await this.hasher.verify(this.dummyHash, password);
-
-    if (ok && validUser && validUser.status === UserStatus.Active) {
-      return validUser;
+    if (!user) {
+      await this.hasher.verify(this.dummyHash, password);
+      return { ok: false, reason: 'unknown_email' };
     }
-
-    return null;
+    if (!(await this.hasher.verify(user.passwordHash, password))) {
+      return { ok: false, reason: 'wrong_password', user };
+    }
+    if (user.status !== UserStatus.Active) {
+      return { ok: false, reason: 'user_inactive', user };
+    }
+    return { ok: true, user };
   }
 }

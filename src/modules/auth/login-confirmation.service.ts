@@ -72,12 +72,14 @@ export class LoginConfirmationService {
   async confirm(dto: ConfirmLoginDto): Promise<TokenPair> {
     const submitted = toSubmittedSecret(dto);
     const outcome = await this.confirmLocked(submitted);
-    const ids = `attemptId=${submitted.attemptId} userId=${outcome.userId ?? '-'}`;
+    const ids = `attemptId=${submitted.attemptId} userId=${outcome.userId ?? '-'} method=${submitted.method}`;
 
     switch (outcome.kind) {
       case 'match':
         this.logger.log(`login_challenge.confirmed ${ids}`);
-        this.logger.log(`login.succeeded userId=${outcome.userId}`);
+        this.logger.log(
+          `login.succeeded userId=${outcome.userId} method=${submitted.method}`,
+        );
         return outcome.tokens;
       case 'exhausted':
         this.logger.log(`login_challenge.exhausted ${ids}`);

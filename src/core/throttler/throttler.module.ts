@@ -1,13 +1,11 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD, Reflector } from '@nestjs/core';
-import {
-  ThrottlerGuard,
-  ThrottlerModule as NestThrottlerModule,
-} from '@nestjs/throttler';
+import { ThrottlerModule as NestThrottlerModule } from '@nestjs/throttler';
 
 import { ConfigModule } from '@/core/config/config.module';
 import { ConfigService } from '@/core/config/config.service';
 
+import { LoggingThrottlerGuard } from './logging-throttler.guard';
 import {
   AUTH_THROTTLE_KEY,
   AUTH_THROTTLER,
@@ -57,7 +55,7 @@ import {
       },
     }),
   ],
-  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
+  providers: [{ provide: APP_GUARD, useClass: LoggingThrottlerGuard }],
   exports: [NestThrottlerModule],
 })
 export class ThrottlerModule {}

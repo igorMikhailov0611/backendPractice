@@ -126,6 +126,9 @@ export const configValidationSchema = Joi.object<Config>({
    */
   API_DOCS_ENABLED: Joi.boolean().optional().default(false),
 
+  /** Structured logs (mentor 1.5): one JSON object per line. Text is easier to read locally. */
+  LOG_JSON: Joi.boolean().optional().default(false),
+
   /**
    * Registration (spec §2 "Registration Flow")
    */
