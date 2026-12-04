@@ -16,6 +16,14 @@ wins over the spec (503 with `attemptId` on SMTP failure, `attemptId.secret` mag
 `attemptId`, `SameSite=None` for cross-site). The reconciled decisions are in
 [docs/authentication_feature_implementation_plan.md](../docs/authentication_feature_implementation_plan.md).
 
+**Exception — authorization & RBAC:** for the route declarations (public / `permission@action` / receipt), the
+permission guard, ownership checks, the RBAC tables, the policy snapshot, the bootstrap and `/admin/rbac/*`, the mentor's
+[docs/authorization_requirements.md](../docs/authorization_requirements.md) and
+[docs/rbac_requirements.md](../docs/rbac_requirements.md) win over the spec (seed only `rbac` + `users`, undeclared route
+→ readiness false + 503 `authorization_unavailable`, users-DB failure in the access check → 503
+`authorization_unavailable`). The reconciled decisions are in
+[docs/authorization_rbac_feature_implementation_plan.md](../docs/authorization_rbac_feature_implementation_plan.md).
+
 ## Who you are working with
 
 The developer is an experienced **frontend** developer learning backend to become fullstack. This is a
