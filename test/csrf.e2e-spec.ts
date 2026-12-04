@@ -1,12 +1,15 @@
 import { Controller, HttpCode, Post } from '@nestjs/common';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 
+import { RequirePermission } from '@/modules/rbac/decorators/require-permission.decorator';
+
 import { createE2eApp, resetDatabase } from './e2e/app';
 
-/** Test-only protected POST route (no @Public()), to check the guard order. */
+/** Test-only protected POST route (a pair, no @Public()), to check the guard order. */
 @Controller('e2e-csrf-probe')
 class ProtectedPostProbeController {
   @Post()
+  @RequirePermission('users', 'update')
   @HttpCode(204)
   mutate(): void {}
 }

@@ -6,16 +6,19 @@ import { DataSource } from 'typeorm';
 
 import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '@/modules/auth/types/authenticated-user';
+import { RequirePermission } from '@/modules/rbac/decorators/require-permission.decorator';
 
 import { createE2eApp, overrideConfig, resetDatabase } from './e2e/app';
 
 /**
  * No real protected endpoint exists yet (plan step 7), so this test-only controller stands in
- * for one. It has no @Public(), so the global AccessTokenGuard protects it.
+ * for one. It declares a pair (an undeclared route is 503 since RBAC Step 2), so the global
+ * AccessTokenGuard protects it.
  */
 @Controller('e2e-protected')
 class ProtectedProbeController {
   @Get('me')
+  @RequirePermission('users', 'read')
   me(@CurrentUser() user: AuthenticatedUser): AuthenticatedUser {
     return user;
   }

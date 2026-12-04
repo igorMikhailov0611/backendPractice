@@ -6,6 +6,7 @@ import { DataSource } from 'typeorm';
 
 import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '@/modules/auth/types/authenticated-user';
+import { RequirePermission } from '@/modules/rbac/decorators/require-permission.decorator';
 
 import { createE2eApp, overrideConfig, resetDatabase } from './e2e/app';
 
@@ -13,6 +14,7 @@ import { createE2eApp, overrideConfig, resetDatabase } from './e2e/app';
 @Controller('e2e-refresh-probe')
 class ProtectedProbeController {
   @Get('me')
+  @RequirePermission('users', 'read')
   me(@CurrentUser() user: AuthenticatedUser): AuthenticatedUser {
     return user;
   }
