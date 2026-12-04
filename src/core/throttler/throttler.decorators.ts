@@ -15,3 +15,14 @@ export const REGISTRATION_THROTTLE_KEY = 'throttle:registration';
  */
 export const RegistrationThrottle = () =>
   SetMetadata(REGISTRATION_THROTTLE_KEY, true);
+
+/** Name of the throttler that limits `POST /auth/login` and `POST /auth/refresh`. */
+export const AUTH_THROTTLER = 'auth';
+
+export const AUTH_THROTTLE_KEY = 'throttle:auth';
+
+/**
+ * Opts a route into the `auth` throttler: AUTH_RATE_LIMIT requests per minute per IP (mentor 1.6).
+ * Configurable, not a static 30, because every e2e request comes from 127.0.0.1.
+ */
+export const AuthThrottle = () => SetMetadata(AUTH_THROTTLE_KEY, true);

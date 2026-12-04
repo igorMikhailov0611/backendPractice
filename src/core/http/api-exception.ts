@@ -25,18 +25,37 @@ export const ERROR_CODES = [
 /** A runtime array + a derived type: the OpenAPI docs can list the values, the compiler still checks them. */
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
+export interface ApiExceptionOptions {
+  /** Validation messages, one per failed rule (400 only). */
+  details?: string[];
+  /**
+   * Extra fields merged into the response body — data the client needs to recover,
+   * e.g. `attemptId` in the login SMTP 503 (mentor's auth doc). Never put secrets here.
+   */
+  extra?: Record<string, unknown>;
+  /** Sent both as the `retryAfterSeconds` body field and as the standard `Retry-After` header. */
+  retryAfterSeconds?: number;
+}
+
 /**
  * Throw this from services/controllers when the response needs a specific `code`.
  * Plain Nest exceptions (NotFoundException, ThrottlerException, …) still work —
  * the global filter derives a default code from their status.
  */
 export class ApiException extends HttpException {
+  readonly details?: string[];
+  readonly extra?: Record<string, unknown>;
+  readonly retryAfterSeconds?: number;
+
   constructor(
     status: HttpStatus,
     readonly code: ErrorCode,
     message: string,
-    readonly details?: string[],
+    options: ApiExceptionOptions = {},
   ) {
-    super({ code, message, details }, status);
+    super({ code, message, details: options.details }, status);
+    this.details = options.details;
+    this.extra = options.extra;
+    this.retryAfterSeconds = options.retryAfterSeconds;
   }
 }

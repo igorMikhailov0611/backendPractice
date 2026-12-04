@@ -66,3 +66,17 @@ export function tokenFrom(text: string): string {
   if (!token) throw new Error(`No magic-link token in email:\n${text}`);
   return token;
 }
+
+/** "Your login code: 123456" (MailService.sendLoginOtp). */
+export function loginOtpFrom(text: string): string {
+  const code = /login code: (\d{6})/.exec(text)?.[1];
+  if (!code) throw new Error(`No login code in email:\n${text}`);
+  return code;
+}
+
+/** "…/login/confirm#token=<uuid>.<43 chars>" (MailService.sendLoginMagicLink). */
+export function loginTokenFrom(text: string): string {
+  const token = /#token=([0-9a-f-]{36}\.[A-Za-z0-9_-]{43})/.exec(text)?.[1];
+  if (!token) throw new Error(`No login token in email:\n${text}`);
+  return token;
+}

@@ -8,14 +8,21 @@ import {
 } from 'typeorm';
 
 /**
- * Lifecycle of an account (mentor's registration_requirements.md: `pending` or `active`).
- * - `pending`: registered with email confirmation ON, not confirmed yet. The email is already taken.
- * - `active`:  can log in.
- * More statuses (blocked, deleting, deleted from the spec) get added by a later migration.
+ * Lifecycle of an account.
+ * - `pending`:  registered with email confirmation ON, not confirmed yet. The email is already taken.
+ * - `active`:   can log in. The ONLY status that can — auth code always checks `status !== UserStatus.Active`
+ *               rather than listing the bad ones, so a status added later is denied by default.
+ * - `blocked`:  disabled by an admin.
+ * - `deleting`: account deletion in progress.
+ * - `deleted`:  soft-deleted; the row stays so the email stays reserved.
+ * Added by migration AddUserStatuses (Postgres enum values can only be appended, not removed).
  */
 export enum UserStatus {
   Pending = 'pending',
   Active = 'active',
+  Blocked = 'blocked',
+  Deleting = 'deleting',
+  Deleted = 'deleted',
 }
 
 @Entity({ name: 'users' })

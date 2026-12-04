@@ -1,3 +1,5 @@
+import fastifyCookie from '@fastify/cookie';
+import type { Type } from '@nestjs/common';
 import {
   FastifyAdapter,
   NestFastifyApplication,
@@ -12,19 +14,33 @@ import {
 import { AppModule } from '@/core/app/app.module';
 import { ConfigService } from '@/core/config/config.service';
 import { Config } from '@/core/config/config.types';
+import { registerRequestContext } from '@/core/logging/request-context';
 
-/** The real AppModule on Fastify, like main.ts. HTTP calls go through `app.inject()` (no open port). */
-export async function createE2eApp(): Promise<NestFastifyApplication> {
+/**
+ * The real AppModule on Fastify, like main.ts. HTTP calls go through `app.inject()` (no open port).
+ * `controllers`: test-only routes, e.g. a protected probe before any real protected endpoint exists.
+ * Global guards (APP_GUARD) apply to them like to any other route.
+ */
+export async function createE2eApp(
+  options: { controllers?: Type[] } = {},
+): Promise<NestFastifyApplication> {
   // DatabaseModule registers its DataSource with typeorm-transactional, which needs the context first.
   initializeTransactionalContext({ storageDriver: StorageDriver.AUTO });
 
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule],
+    controllers: options.controllers ?? [],
   }).compile();
 
   const app = moduleRef.createNestApplication<NestFastifyApplication>(
     new FastifyAdapter(),
   );
+  // Same as main.ts: the request id every log line carries.
+  registerRequestContext(app.getHttpAdapter().getInstance());
+  // Same as main.ts: without it, reply.setCookie doesn't exist and request.cookies is undefined.
+  await app.register(fastifyCookie, {
+    secret: app.get(ConfigService).get('COOKIE_SECRET'),
+  });
   await app.init();
   // Fastify loads plugins asynchronously; wait until it is ready to serve.
   await app.getHttpAdapter().getInstance().ready();
@@ -32,7 +48,7 @@ export async function createE2eApp(): Promise<NestFastifyApplication> {
   return app;
 }
 
-/** Empties the registration tables. Refuses to run on anything but a `*_test` database. */
+/** Empties the auth tables. Refuses to run on anything but a `*_test` database. */
 export async function resetDatabase(
   app: NestFastifyApplication,
 ): Promise<void> {
@@ -44,7 +60,7 @@ export async function resetDatabase(
   }
 
   await dataSource.query(
-    'TRUNCATE registration_challenges, users RESTART IDENTITY CASCADE',
+    'TRUNCATE registration_challenges, login_challenges, login_failures, users RESTART IDENTITY CASCADE',
   );
 }
 

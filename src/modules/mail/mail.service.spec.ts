@@ -60,6 +60,26 @@ describe('MailService', () => {
     });
   });
 
+  describe('sendLoginOtp', () => {
+    it('sends the login code', async () => {
+      await service.sendLoginOtp('a@example.com', '042137');
+
+      expect(sent().to).toBe('a@example.com');
+      expect(sent().text).toContain('042137');
+      expect(sent().text).toContain('10 minutes');
+    });
+  });
+
+  describe('sendLoginMagicLink', () => {
+    it('puts attemptId.secret in the fragment of a /login/confirm link', async () => {
+      await service.sendLoginMagicLink('a@example.com', 'att-1.sec_RET');
+
+      expect(sent().text).toContain(
+        'http://localhost:4200/login/confirm#token=att-1.sec_RET',
+      );
+    });
+  });
+
   describe('when SMTP fails', () => {
     const smtpError = Object.assign(
       new Error('550 mailbox a@example.com rejected, code 042137'),

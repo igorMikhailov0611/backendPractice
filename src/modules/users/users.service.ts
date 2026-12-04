@@ -29,6 +29,29 @@ export class UsersService {
     return this.users.findOneBy({ id });
   }
 
+  /**
+   * `SELECT id, status` only, for the per-request access check (plan A6). It runs on every
+   * protected request, so it never loads the password hash or anything else it doesn't need.
+   */
+  findStatusById(id: string): Promise<Pick<User, 'id' | 'status'> | null> {
+    return this.users.findOne({
+      where: { id },
+      select: { id: true, status: true },
+    });
+  }
+
+  /**
+   * `SELECT … FOR UPDATE`: must run inside a `@Transactional()` caller, or the lock is released at once.
+   * Login uses this row as a per-user mutex (plan B "Login" 5.1): it exists even when no
+   * challenge row does yet, so two parallel logins can't both create one.
+   */
+  lockById(id: string): Promise<User | null> {
+    return this.users.findOne({
+      where: { id },
+      lock: { mode: 'pessimistic_write' },
+    });
+  }
+
   /** pending → active, after a successful registration confirmation. */
   async activate(id: string): Promise<void> {
     await this.users.update(id, { status: UserStatus.Active });

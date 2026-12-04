@@ -19,3 +19,67 @@ export function isUniqueViolation(error: unknown): boolean {
 
   return false;
 }
+
+/** Node socket errors: Postgres is down, unreachable or the connection dropped mid-query. */
+const NETWORK_ERROR_CODES = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EPIPE',
+]);
+
+/**
+ * Postgres SQLSTATEs meaning "the server can't serve you right now", not "your query is wrong":
+ * 57P01 admin_shutdown, 57P02 crash_shutdown, 57P03 cannot_connect_now, 53300 too_many_connections.
+ * The whole class 08 (connection_exception) is checked by prefix below.
+ */
+const PG_UNAVAILABLE_CODES = new Set(['57P01', '57P02', '57P03', '53300']);
+
+/** `pg` pool/client errors that carry no `code`, only a message. Brittle by nature, so keep the list short. */
+const PG_UNAVAILABLE_MESSAGES = [
+  'Connection terminated unexpectedly',
+  'timeout exceeded when trying to connect',
+];
+
+const codeOf = (value: unknown): string | undefined => {
+  const code = (value as { code?: unknown } | null | undefined)?.code;
+  return typeof code === 'string' ? code : undefined;
+};
+
+const isUnavailableCode = (code: string | undefined): boolean =>
+  code !== undefined &&
+  (NETWORK_ERROR_CODES.has(code) ||
+    PG_UNAVAILABLE_CODES.has(code) ||
+    code.startsWith('08'));
+
+/**
+ * True when the database can't be reached (→ 503 service_unavailable), as opposed to a query
+ * the database rejected (constraint violation, syntax error, … → stays 500 or is handled by the caller).
+ *
+ * Shapes covered:
+ * - a raw socket error from pg's pool (TypeORM rethrows connect failures unwrapped);
+ * - Node ≥ 20 dual-stack connect: an AggregateError whose `.errors` hold the per-address failures;
+ * - a QueryFailedError whose `driverError` carries a connection-class SQLSTATE.
+ */
+export function isDatabaseUnavailable(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+
+  if (
+    isUnavailableCode(codeOf(error)) ||
+    isUnavailableCode(codeOf((error as { driverError?: unknown }).driverError))
+  ) {
+    return true;
+  }
+
+  if (error instanceof AggregateError) {
+    return error.errors.some((inner) => isDatabaseUnavailable(inner));
+  }
+
+  return PG_UNAVAILABLE_MESSAGES.some((text) => error.message.includes(text));
+}

@@ -1,14 +1,14 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD, Reflector } from '@nestjs/core';
-import {
-  ThrottlerGuard,
-  ThrottlerModule as NestThrottlerModule,
-} from '@nestjs/throttler';
+import { ThrottlerModule as NestThrottlerModule } from '@nestjs/throttler';
 
 import { ConfigModule } from '@/core/config/config.module';
 import { ConfigService } from '@/core/config/config.service';
 
+import { LoggingThrottlerGuard } from './logging-throttler.guard';
 import {
+  AUTH_THROTTLE_KEY,
+  AUTH_THROTTLER,
   REGISTRATION_THROTTLE_KEY,
   REGISTRATION_THROTTLER,
 } from './throttler.decorators';
@@ -40,11 +40,22 @@ import {
                 context.getClass(),
               ]),
           },
+          // Applies only to routes marked with @AuthThrottle() (login, refresh).
+          {
+            name: AUTH_THROTTLER,
+            ttl: 60_000,
+            limit: Number(config.get('AUTH_RATE_LIMIT')),
+            skipIf: (context) =>
+              !reflector.getAllAndOverride<boolean>(AUTH_THROTTLE_KEY, [
+                context.getHandler(),
+                context.getClass(),
+              ]),
+          },
         ];
       },
     }),
   ],
-  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
+  providers: [{ provide: APP_GUARD, useClass: LoggingThrottlerGuard }],
   exports: [NestThrottlerModule],
 })
 export class ThrottlerModule {}

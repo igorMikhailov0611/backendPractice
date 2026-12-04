@@ -1,22 +1,58 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { MailModule } from '@/modules/mail/mail.module';
 import { UsersModule } from '@/modules/users/users.module';
 
 import { AuthController } from './auth.controller';
+import { AuthCookies } from './auth-cookies.service';
 import { ChallengeSecrets } from './challenge-secrets.service';
 import { RegistrationChallenge } from './entities/registration-challenge.entity';
+import { LoginChallenge } from './entities/login-challenge.entity';
+import { LoginFailure } from './entities/login-failure.entity';
+import { AccessTokenGuard } from './guards/access-token.guard';
+import { CsrfGuard } from './guards/csrf.guard';
+import { LoginConfirmationService } from './login-confirmation.service';
+import { LoginResendService } from './login-resend.service';
+import { LoginFailures } from './login-failures.service';
+import { LoginService } from './login.service';
 import { PasswordHasher } from './password-hasher.service';
+import { RefreshService } from './refresh.service';
 import { RegistrationService } from './registration.service';
+import { TokenService } from './token.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([RegistrationChallenge]),
+    TypeOrmModule.forFeature([
+      RegistrationChallenge,
+      LoginFailure,
+      LoginChallenge,
+    ]),
+    // No module-wide defaults: every sign/verify passes its own secret, so the
+    // access key can never be used for a refresh token by accident.
+    JwtModule.register({}),
     UsersModule,
     MailModule,
   ],
   controllers: [AuthController],
-  providers: [PasswordHasher, ChallengeSecrets, RegistrationService],
+  providers: [
+    PasswordHasher,
+    ChallengeSecrets,
+    RegistrationService,
+    TokenService,
+    AuthCookies,
+    LoginService,
+    LoginConfirmationService,
+    LoginResendService,
+    LoginFailures,
+    RefreshService,
+    // Global, default-deny. Global guards run in registration order: ThrottlerModule's
+    // (imported earlier in AppModule) → AccessTokenGuard → CsrfGuard — spec §1: JWT → status → CSRF.
+    // Keep these two in this order.
+    { provide: APP_GUARD, useClass: AccessTokenGuard },
+    { provide: APP_GUARD, useClass: CsrfGuard },
+  ],
 })
 export class AuthModule {}

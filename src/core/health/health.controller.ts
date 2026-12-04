@@ -3,7 +3,10 @@ import { HealthCheck } from '@nestjs/terminus';
 
 import { HealthService } from './health.service';
 import { ConfigService } from '@/core/config/config.service';
+import { Public } from '@/modules/auth/decorators/public.decorator';
 
+/** @Public(): load balancers and uptime checks call it without a session. */
+@Public()
 @Controller('health')
 export class HealthController {
   constructor(

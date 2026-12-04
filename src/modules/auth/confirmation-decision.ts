@@ -45,9 +45,18 @@ export function decideConfirmation(
   const { challenge, userStatus, secretMatches, now } = facts;
 
   if (!challenge) return 'not_found';
-  if (challenge.method === ChallengeMethod.Otp && challenge.attempts >= MAX_OTP_ATTEMPTS) return 'exhausted';
+  if (
+    challenge.method === ChallengeMethod.Otp &&
+    challenge.attempts >= MAX_OTP_ATTEMPTS
+  )
+    return 'exhausted';
   if (challenge.consumedAt) return 'consumed';
-  if (!challenge.lastSentAt || now.getTime() > challenge.lastSentAt.getTime() + CHALLENGE_TTL_SECONDS * 1000) return 'expired';
+  if (
+    !challenge.lastSentAt ||
+    now.getTime() >
+      challenge.lastSentAt.getTime() + CHALLENGE_TTL_SECONDS * 1000
+  )
+    return 'expired';
   if (userStatus !== UserStatus.Pending) return 'not_pending';
   if (!secretMatches) return 'mismatch';
   return 'match';

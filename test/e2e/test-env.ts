@@ -21,5 +21,9 @@ process.env.POSTGRES_MIGRATIONS_RUN = 'true';
 // All requests come from one IP (app.inject → 127.0.0.1). Rate limits are not what these tests check.
 process.env.THROTTLE_GLOBAL_LIMIT = '1000';
 process.env.REGISTRATION_RATE_LIMIT = '1000';
+process.env.AUTH_RATE_LIMIT = '1000';
+
+// A fixed allowlist, independent of the developer's .env, for the CSRF tests.
+process.env.TRUSTED_ORIGINS = 'https://app.e2e.test';
 
 process.env.API_DOCS_ENABLED = 'false';
