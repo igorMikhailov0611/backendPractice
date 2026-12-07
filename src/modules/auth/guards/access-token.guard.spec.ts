@@ -1,5 +1,4 @@
 import { ExecutionContext, HttpStatus, Logger } from '@nestjs/common';
-import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import type { FastifyRequest } from 'fastify';
@@ -9,7 +8,6 @@ import { ApiException } from '@/core/http/api-exception';
 import { UserStatus } from '@/modules/users/entities/user.entity';
 import { UsersService } from '@/modules/users/users.service';
 
-import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { TokenService } from '../token.service';
 import { AccessTokenGuard } from './access-token.guard';
 
@@ -30,11 +28,17 @@ describe('AccessTokenGuard', () => {
   /** A fake Nest ExecutionContext around a minimal Fastify request. */
   function contextFor(
     request: Partial<FastifyRequest>,
-    { isPublic = false } = {},
+    { skipAccessCheck = false } = {},
   ): { context: ExecutionContext; request: FastifyRequest } {
-    const req = { id: 'req-1', cookies: {}, headers: {}, ...request };
+    // `routeAccess` is what RouteDeclarationGuard (the guard before this one) leaves on the request.
+    const req = {
+      id: 'req-1',
+      cookies: {},
+      headers: {},
+      routeAccess: { skipAccessCheck, required: null },
+      ...request,
+    };
     const handler = () => undefined;
-    if (isPublic) Reflect.defineMetadata(IS_PUBLIC_KEY, true, handler);
 
     const context = {
       getHandler: () => handler,
@@ -72,7 +76,6 @@ describe('AccessTokenGuard', () => {
     const moduleRef = await Test.createTestingModule({
       providers: [
         AccessTokenGuard,
-        Reflector,
         TokenService,
         { provide: JwtService, useValue: new JwtService({}) },
         { provide: ConfigService, useValue: { get: (k: string) => CONFIG[k] } },
@@ -84,13 +87,19 @@ describe('AccessTokenGuard', () => {
     tokens = moduleRef.get(TokenService);
   });
 
-  describe('@Public() routes', () => {
+  describe('routes marked skipAccessCheck (public, or a receipt with its header)', () => {
     it('are let through without a cookie, a token check or a DB lookup', async () => {
-      const { context, request } = contextFor({}, { isPublic: true });
+      const { context, request } = contextFor({}, { skipAccessCheck: true });
 
       await expect(guard.canActivate(context)).resolves.toBe(true);
       expect(users.findStatusById).not.toHaveBeenCalled();
       expect(request.user).toBeUndefined();
+    });
+
+    it('no routeAccess mark at all → fail closed: the access check still runs (401)', async () => {
+      const { context } = contextFor({ routeAccess: undefined });
+
+      expect((await rejection(context)).category).toBe('missing');
     });
   });
 
@@ -208,17 +217,36 @@ describe('AccessTokenGuard', () => {
     });
   });
 
-  describe('database failure', () => {
-    it('is NOT turned into a 401: the original error propagates (→ 503 via the filter)', async () => {
-      const dbDown = Object.assign(new Error('connect ECONNREFUSED'), {
-        code: 'ECONNREFUSED',
-      });
-      users.findStatusById.mockRejectedValue(dbDown);
+  describe('database failure (authorization doc 1.3.1: 503, not 401)', () => {
+    it('users DB unreachable → 503 authorization_unavailable, logged as access.unavailable', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      users.findStatusById.mockRejectedValue(
+        Object.assign(new Error('connect ECONNREFUSED'), {
+          code: 'ECONNREFUSED',
+        }),
+      );
+      const { accessToken } = await tokens.signPair(USER_ID);
+      const { context, request } = withCookie(accessToken);
+
+      const err = (await guard
+        .canActivate(context)
+        .catch((e: unknown) => e)) as ApiException;
+
+      expect(err.getStatus()).toBe(HttpStatus.SERVICE_UNAVAILABLE);
+      expect(err.code).toBe('authorization_unavailable');
+      expect(error).toHaveBeenCalledWith('access.unavailable dependency=users');
+      expect(warn).not.toHaveBeenCalled();
+      expect(request.user).toBeUndefined();
+    });
+
+    it('any other error is not hidden: it propagates unchanged (→ 500 via the filter)', async () => {
+      const bug = new TypeError('boom');
+      users.findStatusById.mockRejectedValue(bug);
       const { accessToken } = await tokens.signPair(USER_ID);
 
       await expect(
         guard.canActivate(withCookie(accessToken).context),
-      ).rejects.toBe(dbDown);
+      ).rejects.toBe(bug);
     });
   });
 });

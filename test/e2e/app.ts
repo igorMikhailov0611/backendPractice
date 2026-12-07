@@ -48,7 +48,11 @@ export async function createE2eApp(
   return app;
 }
 
-/** Empties the auth tables. Refuses to run on anything but a `*_test` database. */
+/**
+ * Empties the auth and RBAC tables. Refuses to run on anything but a `*_test` database.
+ * The `rbac_policy_state` singleton is kept (its CHECK forbids re-creating it freely) and its
+ * version is bumped, so a snapshot cached by a previous test is reloaded, never reused.
+ */
 export async function resetDatabase(
   app: NestFastifyApplication,
 ): Promise<void> {
@@ -60,7 +64,12 @@ export async function resetDatabase(
   }
 
   await dataSource.query(
-    'TRUNCATE registration_challenges, login_challenges, login_failures, users RESTART IDENTITY CASCADE',
+    `TRUNCATE registration_challenges, login_challenges, login_failures, users,
+       user_roles, grant_actions, grants, permission_actions, permissions, roles
+     RESTART IDENTITY CASCADE`,
+  );
+  await dataSource.query(
+    'UPDATE rbac_policy_state SET version = version + 1 WHERE id = 1',
   );
 }
 
