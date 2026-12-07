@@ -129,6 +129,26 @@ describe('RbacService', () => {
     });
   });
 
+  describe('loadInitialSnapshot (startup, after the bootstrap)', () => {
+    it('loads the snapshot → true, readiness on, the next request reuses it', async () => {
+      loader.load.mockResolvedValue(snapshotAt(3));
+      loader.readVersion.mockResolvedValue(3);
+
+      await expect(rbac.loadInitialSnapshot()).resolves.toBe(true);
+      expect(rbac.isSnapshotLoaded).toBe(true);
+
+      await rbac.authorize('alice', 'users', 'read');
+      expect(loader.load).toHaveBeenCalledTimes(1);
+    });
+
+    it('a failed load does NOT throw (no crash at boot) → false, readiness stays off', async () => {
+      loader.load.mockRejectedValue(new Error('ECONNREFUSED'));
+
+      await expect(rbac.loadInitialSnapshot()).resolves.toBe(false);
+      expect(rbac.isSnapshotLoaded).toBe(false);
+    });
+  });
+
   describe('single-flight reload', () => {
     it('concurrent calls on a new version share ONE load', async () => {
       loader.readVersion.mockResolvedValue(1);
