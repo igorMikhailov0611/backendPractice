@@ -43,6 +43,21 @@ export class RbacService {
     };
   }
 
+  /**
+   * The startup load, run by RbacBootstrapService after the seed (plan B "Bootstrap").
+   * Never throws: a failure is already logged by `reload()` and leaves the snapshot null, so
+   * readiness stays false and every protected request retries (and answers 503 until it works).
+   * Crashing the boot instead would turn a short DB hiccup into a restart loop.
+   */
+  async loadInitialSnapshot(): Promise<boolean> {
+    try {
+      await this.reload();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** For readiness (Step 13): false before the first load and after a failed reload. */
   get isSnapshotLoaded(): boolean {
     return this.snapshot !== null;

@@ -82,4 +82,10 @@ export interface Config {
    * Frontend origin used to build links in emails (magic link)
    */
   FRONTEND_BASE_URL: string;
+
+  /**
+   * RBAC (rbac_requirements.md §1.1): the existing user who gets `admin` from the initial load.
+   * Read only by the bootstrap, which runs only while the RBAC tables are empty. '' = skip it.
+   */
+  RBAC_BOOTSTRAP_ADMIN_USER_ID?: string;
 }
