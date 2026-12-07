@@ -36,6 +36,13 @@ training project, so learning matters as much as working code:
 - After each step, say how to verify it manually (curl/HTTPie command, SQL query, or test to run).
 - Point out *why* a security rule from the spec exists (timing attacks, enumeration, CSRF, XXE…), not just what it is.
 - Don't silently "fix" things outside the task — mention them and let the developer decide.
+- **After every step, explain each file you created or changed**, one block per file, in this order:
+  1. **Role**: what the file is for and where it sits in the request lifecycle or the startup sequence.
+  2. **Walkthrough**: the important functions or blocks, in the order they run. Explain the *why* of non-obvious
+     lines (types, decorators, locks, transactions, edge cases), not a line-by-line paraphrase.
+  3. **Connections**: who calls it, what it calls, and which step will use it next.
+  4. For a changed file: what was there before, what changed, and why.
+  Link each file (`[name](path)`). Cover tests as well: list which scenarios each `describe` block proves.
 
 ## Commands
 

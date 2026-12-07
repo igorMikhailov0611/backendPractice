@@ -2,16 +2,23 @@ import { Module } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
 
 import { RouteDeclarationGuard } from './guards/route-declaration.guard';
+import { PolicyLoader } from './policy-loader.service';
+import { RbacService } from './rbac.service';
 import { RouteDeclarationsService } from './route-declarations.service';
 
 /**
- * Authorization + RBAC (plan A2). Grows step by step; for now: route declarations.
+ * Authorization + RBAC (plan A2). Grows step by step: route declarations (Step 2), policy snapshot (Step 3).
  * The guards are exported, not registered here: AuthModule lists every APP_GUARD in one place
  * so their order is visible (plan A3).
  */
 @Module({
   imports: [DiscoveryModule],
-  providers: [RouteDeclarationsService, RouteDeclarationGuard],
-  exports: [RouteDeclarationsService, RouteDeclarationGuard],
+  providers: [
+    RouteDeclarationsService,
+    RouteDeclarationGuard,
+    PolicyLoader,
+    RbacService,
+  ],
+  exports: [RouteDeclarationsService, RouteDeclarationGuard, RbacService],
 })
 export class RbacModule {}

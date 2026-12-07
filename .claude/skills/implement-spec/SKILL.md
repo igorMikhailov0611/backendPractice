@@ -21,5 +21,8 @@ argument-hint: "<feature or spec section, e.g. 'POST /auth/register'>"
    (curl command against `http://localhost:$PORT`, SQL to inspect the table, etc.).
 5. **Tests.** Add unit tests for service logic, covering the spec's error cases and status codes, not just the
    happy path.
-6. **Wrap up.** Summarise what was built, which spec requirements are now satisfied, what is intentionally
+6. **Explain every file.** For each file created or changed in the step, give its role, a walkthrough of the
+   important parts in execution order, what it connects to, and (for a changed file) what changed and why.
+   Follow the format in `.claude/CLAUDE.md` → "Who you are working with".
+7. **Wrap up.** Summarise what was built, which spec requirements are now satisfied, what is intentionally
    left for later, and any new env vars to add to `.env`.
