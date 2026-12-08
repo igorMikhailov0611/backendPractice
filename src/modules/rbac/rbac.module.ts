@@ -2,12 +2,16 @@ import { Module } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
+import { UsersModule } from '@/modules/users/users.module';
+
 import { GrantsController } from './admin/grants.controller';
 import { GrantsService } from './admin/grants.service';
 import { PermissionsController } from './admin/permissions.controller';
 import { PermissionsService } from './admin/permissions.service';
 import { RolesController } from './admin/roles.controller';
 import { RolesService } from './admin/roles.service';
+import { UserRolesController } from './admin/user-roles.controller';
+import { UserRolesService } from './admin/user-roles.service';
 import { GrantAction } from './entities/grant-action.entity';
 import { Grant } from './entities/grant.entity';
 import { PermissionAction } from './entities/permission-action.entity';
@@ -29,13 +33,16 @@ import { RouteDeclarationsService } from './route-declarations.service';
  * PermissionGuard (Step 4), bootstrap + initial snapshot load (Step 5), default role on activation (Step 6),
  * policy write infrastructure (Step 7), `/admin/rbac/roles` (Step 8),
  * `/admin/rbac/permissions` (Step 9),
- * `/admin/rbac/grants` (Step 10).
+ * `/admin/rbac/grants` (Step 10),
+ * `/admin/rbac/users/{userId}/roles` (Step 11).
  * The guards are exported, not registered here: AuthModule lists every APP_GUARD in one place
  * so their order is visible (plan A3).
  */
 @Module({
   imports: [
     DiscoveryModule,
+    // UserRolesService: 404 for an unknown user. No cycle: UsersModule imports nothing from RBAC.
+    UsersModule,
     TypeOrmModule.forFeature([
       Role,
       Permission,
@@ -45,7 +52,12 @@ import { RouteDeclarationsService } from './route-declarations.service';
       UserRole,
     ]),
   ],
-  controllers: [RolesController, PermissionsController, GrantsController],
+  controllers: [
+    RolesController,
+    PermissionsController,
+    GrantsController,
+    UserRolesController,
+  ],
   providers: [
     RouteDeclarationsService,
     RouteDeclarationGuard,
@@ -58,6 +70,7 @@ import { RouteDeclarationsService } from './route-declarations.service';
     RolesService,
     PermissionsService,
     GrantsService,
+    UserRolesService,
   ],
   exports: [
     RouteDeclarationsService,
