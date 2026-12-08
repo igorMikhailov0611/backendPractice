@@ -73,18 +73,39 @@ export async function resetDatabase(
   );
 }
 
+type ConfigOverrides = Partial<Record<keyof Config, string>>;
+
+/** The merged overrides behind each active `config.get` spy. Gone with the spy (WeakMap). */
+const activeOverrides = new WeakMap<object, ConfigOverrides>();
+
 /**
- * Overrides config keys for the current test. Works because RegistrationService reads
- * the flag and the method on every call, not once at startup. Undone by `jest.restoreAllMocks()`.
+ * Overrides config keys for the current test. Works because the services read config on every
+ * call, not once at startup. Undone by `jest.restoreAllMocks()`.
+ *
+ * Calls LAYER: `overrideConfig(app, {A})` then `overrideConfig(app, {B})` → both A and B are
+ * overridden, later values win. Every key falls back to the REAL `ConfigService.get`, never to the
+ * current `config.get`: jest.spyOn on an existing spy returns that same spy, so falling back to
+ * "whatever get is now" made the spy call itself forever on any key it didn't override.
  */
 export function overrideConfig(
   app: NestFastifyApplication,
-  values: Partial<Record<keyof Config, string>>,
+  values: ConfigOverrides,
 ): void {
   const config = app.get(ConfigService);
-  const original = config.get.bind(config) as (key: keyof Config) => string;
+  const real = ConfigService.prototype.get.bind(config) as (
+    key: keyof Config,
+  ) => string;
 
-  jest
+  // Still spied from an earlier call in this test → build on its values; after a restore → fresh.
+  // Read as a plain value: only its identity matters here, it is never called.
+  const current: unknown = Reflect.get(config, 'get');
+  const earlier = jest.isMockFunction(current)
+    ? (activeOverrides.get(current) ?? {})
+    : {};
+  const merged: ConfigOverrides = { ...earlier, ...values };
+
+  const spy = jest
     .spyOn(config, 'get')
-    .mockImplementation((key: keyof Config) => values[key] ?? original(key));
+    .mockImplementation((key: keyof Config) => merged[key] ?? real(key));
+  activeOverrides.set(spy, merged);
 }

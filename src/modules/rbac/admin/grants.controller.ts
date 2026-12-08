@@ -30,6 +30,7 @@ import { ACCESS_TOKEN_COOKIE } from '@/modules/auth/token.constants';
 import type { AuthenticatedUser } from '@/modules/auth/types/authenticated-user';
 
 import { RequirePermission } from '../decorators/require-permission.decorator';
+import { AdminAudit } from './admin-audit.interceptor';
 import { GrantDto } from './dto/grant.dto';
 import { SaveGrantDto } from './dto/save-grant.dto';
 import { GrantsService } from './grants.service';
@@ -56,6 +57,7 @@ import { GrantsService } from './grants.service';
   description: 'authorization_unavailable',
 })
 @RequirePermission('rbac', 'manage')
+@AdminAudit('grant')
 @Controller('admin/rbac/grants')
 export class GrantsController {
   constructor(private readonly grants: GrantsService) {}

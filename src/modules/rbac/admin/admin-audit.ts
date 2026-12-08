@@ -2,7 +2,8 @@ import { HttpException, Logger } from '@nestjs/common';
 
 import { isDatabaseUnavailable } from '@/core/database/postgres-errors';
 
-export type AdminOp = 'create' | 'replace' | 'delete';
+/** `read` only ever appears on a rejected GET (AdminAuditInterceptor): reads are not audited on success. */
+export type AdminOp = 'read' | 'create' | 'replace' | 'delete';
 export type AdminEntity = 'role' | 'permission' | 'grant' | 'user_roles';
 
 /** What a committed policy write reports back: the entity id, the new version, the response value. */
@@ -46,12 +47,30 @@ export async function audited<T>(
     logger.warn(
       `${prefix} id=${ctx.id ?? '-'} version=- result=${resultOf(error)}`,
     );
+    markAudited(error);
     throw error;
   }
 }
 
+/**
+ * Errors this module has already written an audit line for. AdminAuditInterceptor (the outer
+ * layer, which also sees pipe errors) skips these, so a rejected write is logged exactly once.
+ * A WeakSet: it never keeps an error object alive after the request is done.
+ */
+const auditedErrors = new WeakSet<object>();
+
+function markAudited(error: unknown): void {
+  if (typeof error === 'object' && error !== null) auditedErrors.add(error);
+}
+
+export function wasAudited(error: unknown): boolean {
+  return (
+    typeof error === 'object' && error !== null && auditedErrors.has(error)
+  );
+}
+
 /** The status the global filter will send for this error. */
-const resultOf = (error: unknown): number => {
+export const resultOf = (error: unknown): number => {
   if (error instanceof HttpException) return error.getStatus();
   return isDatabaseUnavailable(error) ? 503 : 500;
 };

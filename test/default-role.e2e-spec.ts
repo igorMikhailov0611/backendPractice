@@ -5,10 +5,10 @@ import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DataSource } from 'typeorm';
 
 import { RequirePermission } from '@/modules/rbac/decorators/require-permission.decorator';
-import { RbacBootstrapService } from '@/modules/rbac/rbac-bootstrap.service';
 import { RoleAssignment } from '@/modules/rbac/role-assignment.service';
 
 import { createE2eApp, overrideConfig, resetDatabase } from './e2e/app';
+import { seedRbac } from './e2e/rbac';
 import { latestEmailTo, otpFrom } from './e2e/mailpit';
 
 /** `users@read` is the signature grant of the seeded `user` role. */
@@ -76,13 +76,7 @@ describe('Default `user` role on activation (e2e, plan Step 6)', () => {
     withConfirmation(false);
     const admin = await register(newEmail('admin'));
     expect(admin.statusCode).toBe(201);
-    overrideConfig(app, {
-      RBAC_BOOTSTRAP_ADMIN_USER_ID: admin.json<{ id: string }>().id,
-    });
-    await expect(app.get(RbacBootstrapService).run()).resolves.toMatchObject({
-      run: true,
-    });
-    jest.restoreAllMocks();
+    await seedRbac(app, admin.json<{ id: string }>().id);
   }
 
   describe('before the bootstrap (role `user` does not exist yet)', () => {

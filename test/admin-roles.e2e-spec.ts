@@ -3,9 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DataSource } from 'typeorm';
 
-import { RbacBootstrapService } from '@/modules/rbac/rbac-bootstrap.service';
-
 import { createE2eApp, overrideConfig, resetDatabase } from './e2e/app';
+import { seedRbac } from './e2e/rbac';
 
 interface RoleBody {
   id: string;
@@ -68,11 +67,7 @@ describe('/admin/rbac/roles (e2e, RBAC Step 8)', () => {
     admin = a.token;
     plain = p.token;
     plainId = p.id;
-    jest.restoreAllMocks();
-    overrideConfig(app, { ...flags, RBAC_BOOTSTRAP_ADMIN_USER_ID: a.id });
-    await expect(app.get(RbacBootstrapService).run()).resolves.toMatchObject({
-      run: true,
-    });
+    await seedRbac(app, a.id);
   });
   afterEach(() => jest.restoreAllMocks());
 

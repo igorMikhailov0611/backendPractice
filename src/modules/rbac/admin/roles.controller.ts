@@ -30,6 +30,7 @@ import { ACCESS_TOKEN_COOKIE } from '@/modules/auth/token.constants';
 import type { AuthenticatedUser } from '@/modules/auth/types/authenticated-user';
 
 import { RequirePermission } from '../decorators/require-permission.decorator';
+import { AdminAudit } from './admin-audit.interceptor';
 import { RoleDto } from './dto/role.dto';
 import { SaveRoleDto } from './dto/save-role.dto';
 import { RolesService } from './roles.service';
@@ -56,6 +57,7 @@ import { RolesService } from './roles.service';
   description: 'authorization_unavailable',
 })
 @RequirePermission('rbac', 'manage')
+@AdminAudit('role')
 @Controller('admin/rbac/roles')
 export class RolesController {
   constructor(private readonly roles: RolesService) {}

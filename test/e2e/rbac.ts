@@ -1,6 +1,10 @@
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DataSource } from 'typeorm';
 
+import { ConfigService } from '@/core/config/config.service';
+import { Config } from '@/core/config/config.types';
+import { RbacBootstrapService } from '@/modules/rbac/rbac-bootstrap.service';
+
 /**
  * Gives `userId` exactly `permission@action` through a test role `e2e.<permission>.<action>`,
  * straight in SQL (the admin API arrives in Steps 8–11). Idempotent: every insert is an upsert.
@@ -55,4 +59,55 @@ export async function grantPermission(
       'UPDATE rbac_policy_state SET version = version + 1 WHERE id = 1',
     );
   });
+}
+
+export interface SeededRbac {
+  adminRoleId: string;
+  userRoleId: string;
+}
+
+/**
+ * Runs the real RBAC bootstrap (plan Step 5) with `adminUserId` as the first admin, on a database
+ * that `resetDatabase` has just emptied. Afterwards: `admin` (rbac + users, all actions) for that
+ * user, `user` for every other active user, and a new policy version.
+ *
+ * The bootstrap reads RBAC_BOOTSTRAP_ADMIN_USER_ID from ConfigService. Instead of a second jest
+ * spy (layering one on an existing overrideConfig spy makes it call itself), `get` is shadowed for
+ * the duration of the call only and restored in `finally`, so every other value a test has
+ * overridden keeps working, and nothing leaks into the next test.
+ */
+export async function seedRbac(
+  app: NestFastifyApplication,
+  adminUserId: string,
+): Promise<SeededRbac> {
+  const config = app.get(ConfigService);
+  // Whatever `get` does right now (the real method, or an overrideConfig spy), bound to config.
+  const read = config.get.bind(config) as (key: keyof Config) => string;
+  // A spy is an OWN property of the instance; the real method lives on the prototype.
+  const ownGet = Object.getOwnPropertyDescriptor(config, 'get');
+  Object.defineProperty(config, 'get', {
+    configurable: true,
+    writable: true,
+    value: (key: keyof Config): string =>
+      key === 'RBAC_BOOTSTRAP_ADMIN_USER_ID' ? adminUserId : read(key),
+  });
+
+  let result: Awaited<ReturnType<RbacBootstrapService['run']>>;
+  try {
+    result = await app.get(RbacBootstrapService).run();
+  } finally {
+    if (ownGet) Object.defineProperty(config, 'get', ownGet);
+    else Reflect.deleteProperty(config, 'get');
+  }
+  if (!result.run) {
+    throw new Error(`seedRbac: bootstrap did not run (${result.reason})`);
+  }
+
+  const rows = await app
+    .get(DataSource)
+    .query<
+      { id: string; name: string }[]
+    >(`SELECT id, name FROM roles WHERE name IN ('admin', 'user')`);
+  const idOf = (name: string) => rows.find((r) => r.name === name)!.id;
+  return { adminRoleId: idOf('admin'), userRoleId: idOf('user') };
 }

@@ -6,10 +6,10 @@ import { runInTransaction } from 'typeorm-transactional';
 
 import { ApiException } from '@/core/http/api-exception';
 import { PolicyWriter } from '@/modules/rbac/policy-writer.service';
-import { RbacBootstrapService } from '@/modules/rbac/rbac-bootstrap.service';
 import { UserStatus } from '@/modules/users/entities/user.entity';
 
 import { createE2eApp, overrideConfig, resetDatabase } from './e2e/app';
+import { seedRbac } from './e2e/rbac';
 
 /**
  * PolicyWriter against real Postgres (plan Step 7). The admin API arrives in Steps 8–11, so each
@@ -42,13 +42,7 @@ describe('PolicyWriter (e2e, plan Step 7)', () => {
     });
     adminId = await registerUser();
     otherId = await registerUser();
-    overrideConfig(app, {
-      REGISTRATION_EMAIL_CONFIRMATION_ENABLED: 'false',
-      RBAC_BOOTSTRAP_ADMIN_USER_ID: adminId,
-    });
-    await expect(app.get(RbacBootstrapService).run()).resolves.toMatchObject({
-      run: true,
-    });
+    await seedRbac(app, adminId);
   });
   afterEach(() => jest.restoreAllMocks());
 

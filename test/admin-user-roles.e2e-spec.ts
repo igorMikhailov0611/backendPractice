@@ -3,9 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DataSource } from 'typeorm';
 
-import { RbacBootstrapService } from '@/modules/rbac/rbac-bootstrap.service';
-
 import { createE2eApp, overrideConfig, resetDatabase } from './e2e/app';
+import { seedRbac } from './e2e/rbac';
 
 /**
  * `/admin/rbac/users/{userId}/roles` over HTTP against real Postgres (plan Step 11, rbac doc 1.3.5).
@@ -53,14 +52,6 @@ describe('/admin/rbac/users/{userId}/roles (e2e, RBAC Step 11)', () => {
     };
   }
 
-  const roleId = async (name: string): Promise<string> => {
-    const [row] = await db.query<{ id: string }[]>(
-      'SELECT id FROM roles WHERE name = $1',
-      [name],
-    );
-    return row.id;
-  };
-
   beforeEach(async () => {
     await resetDatabase(app);
     const flags = {
@@ -70,13 +61,7 @@ describe('/admin/rbac/users/{userId}/roles (e2e, RBAC Step 11)', () => {
     overrideConfig(app, flags);
     admin = await registerAndLogin();
     plain = await registerAndLogin();
-    jest.restoreAllMocks();
-    overrideConfig(app, { ...flags, RBAC_BOOTSTRAP_ADMIN_USER_ID: admin.id });
-    await expect(app.get(RbacBootstrapService).run()).resolves.toMatchObject({
-      run: true,
-    });
-    adminRoleId = await roleId('admin');
-    userRoleId = await roleId('user');
+    ({ adminRoleId, userRoleId } = await seedRbac(app, admin.id));
   });
   afterEach(() => jest.restoreAllMocks());
 

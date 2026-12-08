@@ -24,6 +24,7 @@ import { ACCESS_TOKEN_COOKIE } from '@/modules/auth/token.constants';
 import type { AuthenticatedUser } from '@/modules/auth/types/authenticated-user';
 
 import { RequirePermission } from '../decorators/require-permission.decorator';
+import { AdminAudit } from './admin-audit.interceptor';
 import { ReplaceUserRolesDto } from './dto/replace-user-roles.dto';
 import { UserRolesDto } from './dto/user-roles.dto';
 import { UserRolesService } from './user-roles.service';
@@ -51,6 +52,7 @@ import { UserRolesService } from './user-roles.service';
 })
 @ApiBadRequestResponse({ type: ErrorResponseDto })
 @RequirePermission('rbac', 'manage')
+@AdminAudit('user_roles')
 @Controller('admin/rbac/users/:userId/roles')
 export class UserRolesController {
   constructor(private readonly userRoles: UserRolesService) {}

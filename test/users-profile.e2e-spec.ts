@@ -3,9 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DataSource } from 'typeorm';
 
-import { RbacBootstrapService } from '@/modules/rbac/rbac-bootstrap.service';
-
 import { createE2eApp, overrideConfig, resetDatabase } from './e2e/app';
+import { seedRbac } from './e2e/rbac';
 
 /**
  * `GET /users/{userId}` over HTTP against real Postgres (plan Step 12, spec §4, authorization 1.3.4).
@@ -57,11 +56,7 @@ describe('GET /users/{userId} (e2e, RBAC Step 12)', () => {
     overrideConfig(app, flags);
     admin = await registerAndLogin();
     plain = await registerAndLogin();
-    jest.restoreAllMocks();
-    overrideConfig(app, { ...flags, RBAC_BOOTSTRAP_ADMIN_USER_ID: admin.id });
-    await expect(app.get(RbacBootstrapService).run()).resolves.toMatchObject({
-      run: true,
-    });
+    await seedRbac(app, admin.id);
   });
   afterEach(() => jest.restoreAllMocks());
 

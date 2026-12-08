@@ -30,6 +30,7 @@ import { ACCESS_TOKEN_COOKIE } from '@/modules/auth/token.constants';
 import type { AuthenticatedUser } from '@/modules/auth/types/authenticated-user';
 
 import { RequirePermission } from '../decorators/require-permission.decorator';
+import { AdminAudit } from './admin-audit.interceptor';
 import { PermissionDto } from './dto/permission.dto';
 import { SavePermissionDto } from './dto/save-permission.dto';
 import { PermissionsService } from './permissions.service';
@@ -56,6 +57,7 @@ import { PermissionsService } from './permissions.service';
   description: 'authorization_unavailable',
 })
 @RequirePermission('rbac', 'manage')
+@AdminAudit('permission')
 @Controller('admin/rbac/permissions')
 export class PermissionsController {
   constructor(private readonly permissions: PermissionsService) {}
