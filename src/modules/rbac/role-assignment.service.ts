@@ -4,6 +4,7 @@ import { DataSource, EntityManager } from 'typeorm';
 import { Propagation, Transactional } from 'typeorm-transactional';
 
 import { Role } from './entities/role.entity';
+import { PolicyWriter } from './policy-writer.service';
 import { USER_ROLE } from './rbac-bootstrap';
 
 /**
@@ -15,10 +16,13 @@ import { USER_ROLE } from './rbac-bootstrap';
 export class RoleAssignment {
   private readonly logger = new Logger(RoleAssignment.name);
 
-  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly writer: PolicyWriter,
+  ) {}
 
   /**
-   * MANDATORY: throws if the caller has no open transaction. The row lock below would otherwise be
+   * MANDATORY: throws if the caller has no open transaction. The policy lock would otherwise be
    * released at the end of its own statement and protect nothing.
    *
    * Returns false when the role `user` does not exist yet (bootstrap not run): the bootstrap will
@@ -29,19 +33,9 @@ export class RoleAssignment {
     // Patched by typeorm-transactional: this is the CALLER's transaction, not a new connection.
     const manager = this.dataSource.manager;
 
-    // TODO(human): orchestrate the helpers below (lockPolicy, findDefaultRoleId, insertUserRole,
-    // bumpVersion). Log `rbac.default_role_skipped reason=not_bootstrapped userId=…` (warn) and
-    // return false when the role is missing; otherwise log `rbac.default_role_assigned userId=…`
-    // and return true.
-
-    await this.lockPolicy(manager);
-
-    // if (!lockPolicy) {
-    //   this.logger.warn(
-    //     `rbac.default_role_skipped reason=not_bootstrapped userId=${userId}`,
-    //   );
-    //   return false;
-    // }
+    // Lock BEFORE reading the role: orders us against a concurrent bootstrap (Step 6).
+    // No bump yet: if the role is missing nothing changes, and no process should reload.
+    await this.writer.lock();
 
     const roleId = await this.findDefaultRoleId(manager);
 
@@ -53,20 +47,10 @@ export class RoleAssignment {
     }
 
     await this.insertUserRole(manager, userId, roleId);
-    await this.bumpVersion(manager);
+    await this.writer.bumpVersion();
 
     this.logger.log(`rbac.default_role_assigned userId=${userId}`);
     return true;
-  }
-
-  /**
-   * The row lock the bootstrap takes too (and every policy write from Step 7).
-   * Held until the caller's transaction commits.
-   */
-  private async lockPolicy(manager: EntityManager): Promise<void> {
-    await manager.query(
-      'SELECT id FROM rbac_policy_state WHERE id = 1 FOR UPDATE',
-    );
   }
 
   private async findDefaultRoleId(
@@ -88,17 +72,6 @@ export class RoleAssignment {
     await manager.query(
       `INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
       [userId, roleId],
-    );
-  }
-
-  /**
-   * Same transaction as the insert: a process that reads the new version also sees the new row,
-   * reloads its snapshot, and the new user is allowed on their very first request.
-   * Step 7 moves this into PolicyWriter.bumpVersion().
-   */
-  private async bumpVersion(manager: EntityManager): Promise<void> {
-    await manager.query(
-      'UPDATE rbac_policy_state SET version = version + 1, updated_at = now() WHERE id = 1',
     );
   }
 }

@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import { getDataSourceToken } from '@nestjs/typeorm';
 
 import { Role } from './entities/role.entity';
+import { PolicyWriter } from './policy-writer.service';
 import { RoleAssignment } from './role-assignment.service';
 
 // @Transactional() needs a real DataSource: a no-op here. The "same transaction" and the
@@ -17,13 +18,10 @@ describe('RoleAssignment', () => {
   /** Every DB call in order, as a short label: the order IS the behaviour under test. */
   let calls: string[];
   const manager = { query: jest.fn(), findOne: jest.fn() };
+  const writer = { lock: jest.fn(), bumpVersion: jest.fn() };
 
-  const label = (sql: string): string => {
-    if (sql.includes('FOR UPDATE')) return 'lock';
-    if (sql.startsWith('INSERT INTO user_roles')) return 'insert';
-    if (sql.startsWith('UPDATE rbac_policy_state')) return 'bump';
-    return sql;
-  };
+  const label = (sql: string): string =>
+    sql.startsWith('INSERT INTO user_roles') ? 'insert' : sql;
 
   beforeEach(async () => {
     jest.resetAllMocks();
@@ -36,11 +34,20 @@ describe('RoleAssignment', () => {
       calls.push('findRole');
       return Promise.resolve({ id: 'role-user' });
     });
+    writer.lock.mockImplementation(() => {
+      calls.push('lock');
+      return Promise.resolve();
+    });
+    writer.bumpVersion.mockImplementation(() => {
+      calls.push('bump');
+      return Promise.resolve(2);
+    });
 
     const moduleRef = await Test.createTestingModule({
       providers: [
         RoleAssignment,
         { provide: getDataSourceToken(), useValue: { manager } },
+        { provide: PolicyWriter, useValue: writer },
       ],
     }).compile();
     service = moduleRef.get(RoleAssignment);
@@ -103,7 +110,7 @@ describe('RoleAssignment', () => {
 
   it('a DB error propagates, so the caller rolls the whole activation back', async () => {
     const dbDown = new Error('connection terminated');
-    manager.query.mockRejectedValue(dbDown);
+    writer.lock.mockRejectedValue(dbDown);
 
     await expect(service.assignDefaultRole('u1')).rejects.toBe(dbDown);
   });
