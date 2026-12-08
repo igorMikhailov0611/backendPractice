@@ -1,7 +1,16 @@
 import { applyDecorators } from '@nestjs/common';
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+} from 'class-validator';
 
 import {
   RBAC_DESCRIPTION_MAX_LENGTH,
@@ -56,4 +65,44 @@ export const RbacDescription = () =>
     IsOptional(),
     IsString(),
     MaxLength(RBAC_DESCRIPTION_MAX_LENGTH),
+  );
+
+/** Max actions per permission (rbac doc 1.3.3: "from 1 to 64 unique values"). */
+export const RBAC_MAX_ACTIONS = 64;
+
+/**
+ * The action set of a permission (rbac doc 1.3.3): "`name` and each action are normalized and checked
+ * by the same rules as a role name. After normalization, `actions` contains from 1 to 64 unique
+ * values. A repeated action in the array is a **400** error."
+ *
+ * Normalized BEFORE @ArrayUnique, so `["read", " READ "]` is a duplicate (→ 400), not two actions.
+ */
+export const RbacActionList = () =>
+  applyDecorators(
+    ApiProperty({
+      type: [String],
+      minItems: 1,
+      maxItems: RBAC_MAX_ACTIONS,
+      uniqueItems: true,
+      example: ['read', 'update'],
+      description:
+        'Each action is trimmed and lowercased, same format as a name. Duplicates are rejected.',
+    }),
+    Transform(({ value }: { value: unknown }) =>
+      Array.isArray(value)
+        ? value.map((item: unknown) =>
+            typeof item === 'string' ? item.trim().toLowerCase() : item,
+          )
+        : value,
+    ),
+    IsArray(),
+    ArrayMinSize(1),
+    ArrayMaxSize(RBAC_MAX_ACTIONS),
+    ArrayUnique({ message: 'actions must not contain duplicates' }),
+    IsString({ each: true }),
+    Matches(new RegExp(RBAC_NAME_PATTERN), {
+      each: true,
+      message:
+        'each action must be 1–64 characters: a lowercase letter, then letters, digits, ".", "_" or "-"',
+    }),
   );

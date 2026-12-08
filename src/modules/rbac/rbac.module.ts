@@ -2,9 +2,14 @@ import { Module } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
+import { PermissionsController } from './admin/permissions.controller';
+import { PermissionsService } from './admin/permissions.service';
 import { RolesController } from './admin/roles.controller';
 import { RolesService } from './admin/roles.service';
+import { GrantAction } from './entities/grant-action.entity';
 import { Grant } from './entities/grant.entity';
+import { PermissionAction } from './entities/permission-action.entity';
+import { Permission } from './entities/permission.entity';
 import { Role } from './entities/role.entity';
 import { UserRole } from './entities/user-role.entity';
 
@@ -20,13 +25,24 @@ import { RouteDeclarationsService } from './route-declarations.service';
 /**
  * Authorization + RBAC (plan A2). Grows step by step: route declarations (Step 2), policy snapshot (Step 3),
  * PermissionGuard (Step 4), bootstrap + initial snapshot load (Step 5), default role on activation (Step 6),
- * policy write infrastructure (Step 7), `/admin/rbac/roles` (Step 8).
+ * policy write infrastructure (Step 7), `/admin/rbac/roles` (Step 8),
+ * `/admin/rbac/permissions` (Step 9).
  * The guards are exported, not registered here: AuthModule lists every APP_GUARD in one place
  * so their order is visible (plan A3).
  */
 @Module({
-  imports: [DiscoveryModule, TypeOrmModule.forFeature([Role, Grant, UserRole])],
-  controllers: [RolesController],
+  imports: [
+    DiscoveryModule,
+    TypeOrmModule.forFeature([
+      Role,
+      Permission,
+      PermissionAction,
+      Grant,
+      GrantAction,
+      UserRole,
+    ]),
+  ],
+  controllers: [RolesController, PermissionsController],
   providers: [
     RouteDeclarationsService,
     RouteDeclarationGuard,
@@ -37,6 +53,7 @@ import { RouteDeclarationsService } from './route-declarations.service';
     RoleAssignment,
     PolicyWriter,
     RolesService,
+    PermissionsService,
   ],
   exports: [
     RouteDeclarationsService,

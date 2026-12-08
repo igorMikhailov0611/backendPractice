@@ -63,6 +63,9 @@ export class PolicyWriter {
    */
   @Transactional({ propagation: Propagation.MANDATORY })
   async assertAdminRemains(): Promise<void> {
+    // Mirrors isAllowed(): all_actions covers only actions that still EXIST in the permission.
+    // Without the EXISTS on permission_actions, `PUT /permissions/<rbac>` with `actions: ["audit"]`
+    // would pass this check and leave nobody able to manage the policy (Step 9).
     const [row] = await this.dataSource.manager.query<{ ok: boolean }[]>(
       `SELECT EXISTS (
         SELECT 1
@@ -73,7 +76,12 @@ export class PolicyWriter {
         WHERE u.status = $1
           AND p.name = $2
           AND (
-            g.all_actions
+            (g.all_actions AND EXISTS (
+              SELECT 1
+              FROM permission_actions pa
+              WHERE pa.permission_id = p.id
+                AND pa.name = $3
+            ))
               OR EXISTS (
               SELECT 1
               FROM grant_actions ga
