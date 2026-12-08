@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
+import { GrantsController } from './admin/grants.controller';
+import { GrantsService } from './admin/grants.service';
 import { PermissionsController } from './admin/permissions.controller';
 import { PermissionsService } from './admin/permissions.service';
 import { RolesController } from './admin/roles.controller';
@@ -26,7 +28,8 @@ import { RouteDeclarationsService } from './route-declarations.service';
  * Authorization + RBAC (plan A2). Grows step by step: route declarations (Step 2), policy snapshot (Step 3),
  * PermissionGuard (Step 4), bootstrap + initial snapshot load (Step 5), default role on activation (Step 6),
  * policy write infrastructure (Step 7), `/admin/rbac/roles` (Step 8),
- * `/admin/rbac/permissions` (Step 9).
+ * `/admin/rbac/permissions` (Step 9),
+ * `/admin/rbac/grants` (Step 10).
  * The guards are exported, not registered here: AuthModule lists every APP_GUARD in one place
  * so their order is visible (plan A3).
  */
@@ -42,7 +45,7 @@ import { RouteDeclarationsService } from './route-declarations.service';
       UserRole,
     ]),
   ],
-  controllers: [RolesController, PermissionsController],
+  controllers: [RolesController, PermissionsController, GrantsController],
   providers: [
     RouteDeclarationsService,
     RouteDeclarationGuard,
@@ -54,6 +57,7 @@ import { RouteDeclarationsService } from './route-declarations.service';
     PolicyWriter,
     RolesService,
     PermissionsService,
+    GrantsService,
   ],
   exports: [
     RouteDeclarationsService,

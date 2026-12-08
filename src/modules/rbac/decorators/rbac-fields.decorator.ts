@@ -71,22 +71,26 @@ export const RbacDescription = () =>
 export const RBAC_MAX_ACTIONS = 64;
 
 /**
- * The action set of a permission (rbac doc 1.3.3): "`name` and each action are normalized and checked
- * by the same rules as a role name. After normalization, `actions` contains from 1 to 64 unique
- * values. A repeated action in the array is a **400** error."
+ * An action list, normalized BEFORE @ArrayUnique, so `["read", " READ "]` is a duplicate (→ 400),
+ * not two actions. "A repeated action in the array is a **400** error." (rbac doc 1.3.3, 1.4)
  *
- * Normalized BEFORE @ArrayUnique, so `["read", " READ "]` is a duplicate (→ 400), not two actions.
+ * - permissions (`optional: false`, the default): "from 1 to 64 unique values" (rbac doc 1.3.3);
+ * - grants (`optional: true`): "A missing or empty `actions` means every current and future action
+ *   of that permission" (rbac doc 1.3.4), so 0 items and a missing field are both valid.
  */
-export const RbacActionList = () =>
+export const RbacActionList = ({ optional = false } = {}) =>
   applyDecorators(
     ApiProperty({
       type: [String],
-      minItems: 1,
+      required: !optional,
+      minItems: optional ? 0 : 1,
       maxItems: RBAC_MAX_ACTIONS,
       uniqueItems: true,
       example: ['read', 'update'],
-      description:
-        'Each action is trimmed and lowercased, same format as a name. Duplicates are rejected.',
+      description: optional
+        ? 'Missing or empty = every current and future action of the permission. ' +
+          'Each action is trimmed and lowercased. Duplicates are rejected.'
+        : 'Each action is trimmed and lowercased, same format as a name. Duplicates are rejected.',
     }),
     Transform(({ value }: { value: unknown }) =>
       Array.isArray(value)
@@ -95,8 +99,10 @@ export const RbacActionList = () =>
           )
         : value,
     ),
+    // Only the optional list skips the rules when the field is missing (or null).
+    ...(optional ? [IsOptional()] : []),
     IsArray(),
-    ArrayMinSize(1),
+    ArrayMinSize(optional ? 0 : 1),
     ArrayMaxSize(RBAC_MAX_ACTIONS),
     ArrayUnique({ message: 'actions must not contain duplicates' }),
     IsString({ each: true }),
