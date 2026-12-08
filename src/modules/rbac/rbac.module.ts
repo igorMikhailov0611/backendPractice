@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
-import { UsersModule } from '@/modules/users/users.module';
+import { User } from '@/modules/users/entities/user.entity';
 
 import { GrantsController } from './admin/grants.controller';
 import { GrantsService } from './admin/grants.service';
@@ -21,6 +21,7 @@ import { UserRole } from './entities/user-role.entity';
 
 import { PermissionGuard } from './guards/permission.guard';
 import { RouteDeclarationGuard } from './guards/route-declaration.guard';
+import { OwnershipService } from './ownership.service';
 import { PolicyLoader } from './policy-loader.service';
 import { PolicyWriter } from './policy-writer.service';
 import { RbacBootstrapService } from './rbac-bootstrap.service';
@@ -34,15 +35,13 @@ import { RouteDeclarationsService } from './route-declarations.service';
  * policy write infrastructure (Step 7), `/admin/rbac/roles` (Step 8),
  * `/admin/rbac/permissions` (Step 9),
  * `/admin/rbac/grants` (Step 10),
- * `/admin/rbac/users/{userId}/roles` (Step 11).
+ * `/admin/rbac/users/{userId}/roles` (Step 11), OwnershipService for `*_any` checks (Step 12).
  * The guards are exported, not registered here: AuthModule lists every APP_GUARD in one place
  * so their order is visible (plan A3).
  */
 @Module({
   imports: [
     DiscoveryModule,
-    // UserRolesService: 404 for an unknown user. No cycle: UsersModule imports nothing from RBAC.
-    UsersModule,
     TypeOrmModule.forFeature([
       Role,
       Permission,
@@ -50,6 +49,9 @@ import { RouteDeclarationsService } from './route-declarations.service';
       Grant,
       GrantAction,
       UserRole,
+      // UserRolesService: 404 for an unknown user. The repository, not UsersModule: UsersModule
+      // imports RbacModule (ownership check), and Nest modules must not import each other.
+      User,
     ]),
   ],
   controllers: [
@@ -71,6 +73,7 @@ import { RouteDeclarationsService } from './route-declarations.service';
     PermissionsService,
     GrantsService,
     UserRolesService,
+    OwnershipService,
   ],
   exports: [
     RouteDeclarationsService,
@@ -79,6 +82,7 @@ import { RouteDeclarationsService } from './route-declarations.service';
     RbacService,
     RoleAssignment,
     PolicyWriter,
+    OwnershipService,
   ],
 })
 export class RbacModule {}

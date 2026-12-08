@@ -4,7 +4,7 @@ import { In, Repository } from 'typeorm';
 import { Transactional } from 'typeorm-transactional';
 
 import { ApiException } from '@/core/http/api-exception';
-import { UsersService } from '@/modules/users/users.service';
+import { User } from '@/modules/users/entities/user.entity';
 
 import { Role } from '../entities/role.entity';
 import { UserRole } from '../entities/user-role.entity';
@@ -29,7 +29,9 @@ export class UserRolesService {
     @InjectRepository(UserRole)
     private readonly userRoles: Repository<UserRole>,
     @InjectRepository(Role) private readonly roles: Repository<Role>,
-    private readonly users: UsersService,
+    // The repository, not UsersService: UsersModule imports RbacModule (GET /users/{id} needs the
+    // ownership check), so RbacModule must not import UsersModule back.
+    @InjectRepository(User) private readonly users: Repository<User>,
     private readonly writer: PolicyWriter,
   ) {}
 
@@ -82,9 +84,9 @@ export class UserRolesService {
     };
   }
 
-  /** `SELECT id, status` only: no hash, no email ever leaves UsersService for this check. */
+  /** `SELECT EXISTS(…)`: no row data at all, so no hash or email is ever loaded for this check. */
   private async assertUserExists(userId: string): Promise<void> {
-    if (!(await this.users.findStatusById(userId))) {
+    if (!(await this.users.existsBy({ id: userId }))) {
       throw notFound('User');
     }
   }

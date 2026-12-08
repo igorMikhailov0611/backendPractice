@@ -3,7 +3,7 @@ import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { ApiException } from '@/core/http/api-exception';
-import { UsersService } from '@/modules/users/users.service';
+import { User } from '@/modules/users/entities/user.entity';
 
 import { Role } from '../entities/role.entity';
 import { UserRole } from '../entities/user-role.entity';
@@ -49,7 +49,7 @@ describe('UserRolesService', () => {
     countBy: jest.fn(),
     existsBy: jest.fn(),
   };
-  const users = { findStatusById: jest.fn() };
+  const users = { existsBy: jest.fn() };
   const writer = { bumpVersion: jest.fn(), assertAdminRemains: jest.fn() };
 
   const track =
@@ -81,9 +81,7 @@ describe('UserRolesService', () => {
     writer.assertAdminRemains.mockImplementation(
       track('assertAdmin', undefined),
     );
-    users.findStatusById.mockImplementation(
-      track('userExists', { id: USER_ID, status: 'active' }),
-    );
+    users.existsBy.mockImplementation(track('userExists', true));
     existingRoles(R1, R2);
     userRoles.delete.mockImplementation(track('deleteLinks', undefined));
     userRoles.insert.mockImplementation(track('insertLinks', undefined));
@@ -96,7 +94,7 @@ describe('UserRolesService', () => {
         UserRolesService,
         { provide: getRepositoryToken(UserRole), useValue: userRoles },
         { provide: getRepositoryToken(Role), useValue: roles },
-        { provide: UsersService, useValue: users },
+        { provide: getRepositoryToken(User), useValue: users },
         { provide: PolicyWriter, useValue: writer },
       ],
     }).compile();
@@ -123,7 +121,7 @@ describe('UserRolesService', () => {
     });
 
     it('unknown user → 404 not_found, no role read', async () => {
-      users.findStatusById.mockResolvedValue(null);
+      users.existsBy.mockResolvedValue(false);
       await expect(failure(service.get(USER_ID))).resolves.toEqual({
         status: 404,
         code: 'not_found',
@@ -172,7 +170,7 @@ describe('UserRolesService', () => {
     });
 
     it('unknown user → 404, nothing written, audited with version=-', async () => {
-      users.findStatusById.mockResolvedValue(null);
+      users.existsBy.mockResolvedValue(false);
 
       await expect(
         failure(service.replace(ACTOR, USER_ID, { roleIds: [R1] })),
