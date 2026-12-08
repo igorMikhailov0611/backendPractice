@@ -49,24 +49,25 @@ export class PolicyLoader {
     return this.dataSource.transaction('REPEATABLE READ', async (manager) => {
       await manager.query('SET TRANSACTION READ ONLY');
 
+      // One after another: a transaction is ONE connection, and a connection runs one statement
+      // at a time. Promise.all only queued them inside `pg` (deprecated, an error in pg@9).
       const version = await this.readVersion(manager);
-      const [permissions, permissionActions, grants, grantActions, userRoles] =
-        await Promise.all([
-          manager.find(Permission, { select: { id: true, name: true } }),
-          manager.find(PermissionAction, {
-            select: { id: true, permissionId: true, name: true },
-          }),
-          manager.find(Grant, {
-            select: {
-              id: true,
-              roleId: true,
-              permissionId: true,
-              allActions: true,
-            },
-          }),
-          manager.find(GrantAction),
-          manager.find(UserRole),
-        ]);
+      const permissions = await manager.find(Permission, {
+        select: { id: true, name: true },
+      });
+      const permissionActions = await manager.find(PermissionAction, {
+        select: { id: true, permissionId: true, name: true },
+      });
+      const grants = await manager.find(Grant, {
+        select: {
+          id: true,
+          roleId: true,
+          permissionId: true,
+          allActions: true,
+        },
+      });
+      const grantActions = await manager.find(GrantAction);
+      const userRoles = await manager.find(UserRole);
 
       return buildSnapshot({
         version,
