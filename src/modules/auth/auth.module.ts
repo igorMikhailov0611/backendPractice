@@ -4,6 +4,9 @@ import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { MailModule } from '@/modules/mail/mail.module';
+import { PermissionGuard } from '@/modules/rbac/guards/permission.guard';
+import { RouteDeclarationGuard } from '@/modules/rbac/guards/route-declaration.guard';
+import { RbacModule } from '@/modules/rbac/rbac.module';
 import { UsersModule } from '@/modules/users/users.module';
 
 import { AuthController } from './auth.controller';
@@ -35,6 +38,7 @@ import { TokenService } from './token.service';
     JwtModule.register({}),
     UsersModule,
     MailModule,
+    RbacModule,
   ],
   controllers: [AuthController],
   providers: [
@@ -49,10 +53,13 @@ import { TokenService } from './token.service';
     LoginFailures,
     RefreshService,
     // Global, default-deny. Global guards run in registration order: ThrottlerModule's
-    // (imported earlier in AppModule) → AccessTokenGuard → CsrfGuard — spec §1: JWT → status → CSRF.
-    // Keep these two in this order.
+    // (imported earlier in AppModule) → RouteDeclarationGuard → AccessTokenGuard → CsrfGuard
+    // → PermissionGuard. Plan A3: undeclared route (503) → JWT + status (401 / 503 users DB)
+    // → CSRF (403) → RBAC (503 policy / 403). Keep this order: RBAC must never run for a guest.
+    { provide: APP_GUARD, useExisting: RouteDeclarationGuard },
     { provide: APP_GUARD, useClass: AccessTokenGuard },
     { provide: APP_GUARD, useClass: CsrfGuard },
+    { provide: APP_GUARD, useExisting: PermissionGuard },
   ],
 })
 export class AuthModule {}

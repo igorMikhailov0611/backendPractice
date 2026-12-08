@@ -6,13 +6,16 @@ import { DataSource } from 'typeorm';
 
 import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '@/modules/auth/types/authenticated-user';
+import { RequirePermission } from '@/modules/rbac/decorators/require-permission.decorator';
 
 import { createE2eApp, overrideConfig, resetDatabase } from './e2e/app';
+import { grantPermission } from './e2e/rbac';
 
 /** Test-only protected route (no @Public()): proves a refreshed access cookie is accepted. */
 @Controller('e2e-refresh-probe')
 class ProtectedProbeController {
   @Get('me')
+  @RequirePermission('users', 'read')
   me(@CurrentUser() user: AuthenticatedUser): AuthenticatedUser {
     return user;
   }
@@ -55,6 +58,13 @@ describe('POST /auth/refresh + POST /auth/logout (e2e)', () => {
       payload: { email, password: PASSWORD },
     });
     expect(registered.statusCode).toBe(201);
+    // Since RBAC Step 4 the probe also needs users@read; no bootstrap / default role yet (Steps 5–6).
+    await grantPermission(
+      app,
+      registered.json<{ id: string }>().id,
+      'users',
+      'read',
+    );
 
     const login = await app.inject({
       method: 'POST',

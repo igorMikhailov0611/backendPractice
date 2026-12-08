@@ -5,14 +5,13 @@ import {
   Injectable,
   Logger,
 } from '@nestjs/common';
-import { Reflector } from '@nestjs/core';
 import type { FastifyRequest } from 'fastify';
 
+import { isDatabaseUnavailable } from '@/core/database/postgres-errors';
 import { ApiException } from '@/core/http/api-exception';
 import { UserStatus } from '@/modules/users/entities/user.entity';
 import { UsersService } from '@/modules/users/users.service';
 
-import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { ACCESS_TOKEN_COOKIE } from '../token.constants';
 import {
   TokenRejectedError,
@@ -20,6 +19,7 @@ import {
   TokenService,
 } from '../token.service';
 import '../types/authenticated-user';
+import '@/modules/rbac/types/route-access';
 
 /** Every reason a protected request can be refused. Logged, never sent to the client. */
 export type AccessRejectionCategory =
@@ -29,31 +29,28 @@ export type AccessRejectionCategory =
 
 /**
  * Global guard, spec §1 stages 1–2 (plan A6): JWT from the `access_token` cookie → the user
- * exists and is `active`. Default-deny: every route goes through it unless marked @Public().
+ * exists and is `active`. Default-deny: it runs unless RouteDeclarationGuard marked the request
+ * `skipAccessCheck` (a public route, or a receipt route with its header present).
  *
- * Registered as APP_GUARD in AuthModule, after ThrottlerModule's guard, so a flood of bad
- * tokens is rate-limited before any JWT or DB work.
+ * Registered as APP_GUARD in AuthModule, after the throttler and RouteDeclarationGuard
+ * (RBAC plan A3), so a flood of bad tokens is rate-limited before any JWT or DB work.
  */
 @Injectable()
 export class AccessTokenGuard implements CanActivate {
   private readonly logger = new Logger(AccessTokenGuard.name);
 
   constructor(
-    private readonly reflector: Reflector,
     private readonly tokens: TokenService,
     private readonly users: UsersService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    // Method-level metadata wins over class-level: a @Public() controller could still have
-    // one protected method later, and vice versa.
-    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
-    if (isPublic) return true;
-
     const request = context.switchToHttp().getRequest<FastifyRequest>();
+
+    // The decision comes from the startup registry (via RouteDeclarationGuard), not from
+    // re-reading @Public() here: one source of truth. No mark at all → fail closed, check access.
+    if (request.routeAccess?.skipAccessCheck === true) return true;
+
     request.user = { userId: await this.authenticate(request) };
     return true;
   }
@@ -67,8 +64,8 @@ export class AccessTokenGuard implements CanActivate {
    *   (never the Authorization header or the body: security rules);
    * - `this.tokens.verify(token, 'access')` returns the user id or throws `TokenRejectedError`;
    * - `this.users.findStatusById(id)` returns `{ id, status }` or null;
-   * - a database failure must NOT become a 401: let it propagate, the global filter turns
-   *   a connection error into 503.
+   * - a database outage must NOT become a 401 (authorization doc 1.3.1): it is
+   *   503 `authorization_unavailable`; any other unexpected error propagates (→ 500).
    */
   private async authenticate(request: FastifyRequest): Promise<string> {
     try {
@@ -80,7 +77,7 @@ export class AccessTokenGuard implements CanActivate {
 
       const userId = await this.tokens.verify(token, 'access');
 
-      const user = await this.users.findStatusById(userId);
+      const user = await this.loadUser(userId);
       if (!user || user.status !== UserStatus.Active) {
         this.reject('user_inactive');
       }
@@ -91,6 +88,21 @@ export class AccessTokenGuard implements CanActivate {
         this.reject(err.category);
       }
       throw err;
+    }
+  }
+
+  /** The status lookup, with "DB unreachable" turned into a 503 instead of a 401 or a 500. */
+  private async loadUser(userId: string) {
+    try {
+      return await this.users.findStatusById(userId);
+    } catch (err) {
+      if (!isDatabaseUnavailable(err)) throw err;
+      this.logger.error('access.unavailable dependency=users');
+      throw new ApiException(
+        HttpStatus.SERVICE_UNAVAILABLE,
+        'authorization_unavailable',
+        'Authorization is temporarily unavailable',
+      );
     }
   }
 

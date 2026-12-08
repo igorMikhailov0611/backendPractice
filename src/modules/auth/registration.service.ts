@@ -8,6 +8,7 @@ import { isUniqueViolation } from '@/core/database/postgres-errors';
 import { ApiException } from '@/core/http/api-exception';
 import { MailDeliveryError } from '@/modules/mail/mail-delivery.error';
 import { MailService } from '@/modules/mail/mail.service';
+import { RoleAssignment } from '@/modules/rbac/role-assignment.service';
 import { User, UserStatus } from '@/modules/users/entities/user.entity';
 import { UsersService } from '@/modules/users/users.service';
 
@@ -95,6 +96,7 @@ export class RegistrationService {
     private readonly secrets: ChallengeSecrets,
     private readonly mail: MailService,
     private readonly config: ConfigService,
+    private readonly roles: RoleAssignment,
   ) {}
 
   /**
@@ -121,11 +123,30 @@ export class RegistrationService {
     passwordHash: string,
   ): Promise<RegisteredUserDto> {
     const user = await this.insertOrConflict(() =>
-      this.users.create({ email, passwordHash, status: UserStatus.Active }),
+      this.createActiveUser(email, passwordHash),
     );
     this.logger.log(`registration.created userId=${user.id} status=active`);
 
     return toRegisteredUser(user);
+  }
+
+  /**
+   * One transaction (plan B "Default `user` role"): the user and their `user` role commit together,
+   * so no request can ever see an active user without a role. A duplicate email (23505) rolls the
+   * whole transaction back, and insertOrConflict turns it into 409.
+   */
+  @Transactional()
+  private async createActiveUser(
+    email: string,
+    passwordHash: string,
+  ): Promise<User> {
+    const user = await this.users.create({
+      email,
+      passwordHash,
+      status: UserStatus.Active,
+    });
+    await this.roles.assignDefaultRole(user.id);
+    return user;
   }
 
   private async registerPending(
@@ -240,6 +261,8 @@ export class RegistrationService {
       challenge.consumedAt = now;
       await this.challenges.save(challenge);
       await this.users.activate(user.id);
+      // Same transaction as the activation: pending users never hold a role (plan B), active ones always do.
+      await this.roles.assignDefaultRole(user.id);
       user.status = UserStatus.Active;
     }
 

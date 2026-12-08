@@ -1,5 +1,9 @@
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import {
+  DocumentBuilder,
+  type OpenAPIObject,
+  SwaggerModule,
+} from '@nestjs/swagger';
 
 import { ConfigService } from '@/core/config/config.service';
 import {
@@ -24,7 +28,15 @@ export function setupApiDocs(
     return;
   }
 
-  const document = SwaggerModule.createDocument(
+  SwaggerModule.setup('docs', app, buildApiDocument(app));
+}
+
+/**
+ * The OpenAPI document itself, separate from serving it: test/openapi.e2e-spec.ts builds the same
+ * document to check that the security declarations match the routes' real protection.
+ */
+export function buildApiDocument(app: NestFastifyApplication): OpenAPIObject {
+  return SwaggerModule.createDocument(
     app,
     new DocumentBuilder()
       .setTitle('Backend Practice API')
@@ -59,6 +71,4 @@ export function setupApiDocs(
       )
       .build(),
   );
-
-  SwaggerModule.setup('docs', app, document);
 }

@@ -41,7 +41,11 @@ describe('Login (e2e)', () => {
   /** Unique per test: Mailpit keeps old messages, so a fresh address means "only this test's emails". */
   const newEmail = (tag: string) => `login-${tag}-${randomUUID()}@example.com`;
 
-  /** An active user, registered with confirmation OFF. */
+  /**
+   * An active user, registered with confirmation OFF. The override stays for the rest of the test:
+   * harmless, login tests register only through here, and overrideConfig layers with the login
+   * config each describe sets.
+   */
   async function activeUser(tag: string): Promise<string> {
     const email = newEmail(tag);
     overrideConfig(app, { REGISTRATION_EMAIL_CONFIRMATION_ENABLED: 'false' });
@@ -51,7 +55,6 @@ describe('Login (e2e)', () => {
       payload: { email, password: PASSWORD },
     });
     expect(res.statusCode).toBe(201);
-    jest.restoreAllMocks(); // each describe sets its own login config below
     return email;
   }
 
@@ -139,7 +142,6 @@ describe('Login (e2e)', () => {
       await db.query(`UPDATE users SET status = 'blocked' WHERE email = $1`, [
         blocked,
       ]);
-      overrideConfig(app, { LOGIN_EMAIL_CONFIRMATION_ENABLED: 'false' });
 
       const responses = await Promise.all([
         login(newEmail('nobody')),

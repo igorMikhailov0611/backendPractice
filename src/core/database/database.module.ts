@@ -33,14 +33,18 @@ import { ConfigService } from '@/core/config/config.service';
         synchronize: String(config.get('POSTGRES_SYNCHRONIZE')) === 'true',
         logging: String(config.get('POSTGRES_LOGGING')) === 'true',
       }),
-      async dataSourceFactory(options) {
+      // Not `async`: nothing here awaits. The contract is still a Promise, so a failure is a
+      // rejection (as before), not a synchronous throw.
+      dataSourceFactory(options) {
         if (!options) {
-          throw new Error('Invalid options passed');
+          return Promise.reject(new Error('Invalid options passed'));
         }
 
         deleteDataSourceByName('default');
 
-        return addTransactionalDataSource(new DataSource(options));
+        return Promise.resolve(
+          addTransactionalDataSource(new DataSource(options)),
+        );
       },
     }),
   ],

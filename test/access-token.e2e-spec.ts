@@ -6,16 +6,20 @@ import { DataSource } from 'typeorm';
 
 import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '@/modules/auth/types/authenticated-user';
+import { RequirePermission } from '@/modules/rbac/decorators/require-permission.decorator';
 
 import { createE2eApp, overrideConfig, resetDatabase } from './e2e/app';
+import { grantPermission } from './e2e/rbac';
 
 /**
  * No real protected endpoint exists yet (plan step 7), so this test-only controller stands in
- * for one. It has no @Public(), so the global AccessTokenGuard protects it.
+ * for one. It declares a pair (an undeclared route is 503 since RBAC Step 2), so the global
+ * AccessTokenGuard protects it, and PermissionGuard requires users@read (since RBAC Step 4).
  */
 @Controller('e2e-protected')
 class ProtectedProbeController {
   @Get('me')
+  @RequirePermission('users', 'read')
   me(@CurrentUser() user: AuthenticatedUser): AuthenticatedUser {
     return user;
   }
@@ -54,6 +58,13 @@ describe('Global AccessTokenGuard (e2e)', () => {
       payload: { email, password: PASSWORD },
     });
     expect(registered.statusCode).toBe(201);
+    // Since RBAC Step 4 the probe also needs users@read; no bootstrap / default role yet (Steps 5–6).
+    await grantPermission(
+      app,
+      registered.json<{ id: string }>().id,
+      'users',
+      'read',
+    );
 
     const login = await app.inject({
       method: 'POST',

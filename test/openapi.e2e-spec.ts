@@ -1,0 +1,128 @@
+import { RequestMethod } from '@nestjs/common';
+import { METHOD_METADATA } from '@nestjs/common/constants';
+import { DiscoveryService, MetadataScanner, Reflector } from '@nestjs/core';
+import { NestFastifyApplication } from '@nestjs/platform-fastify';
+import type { OpenAPIObject, OperationObject } from '@nestjs/swagger';
+
+import { buildApiDocument } from '@/core/docs/api-docs';
+import { IS_PUBLIC_KEY } from '@/modules/auth/decorators/public.decorator';
+import { ACCESS_TOKEN_COOKIE } from '@/modules/auth/token.constants';
+
+import { createE2eApp } from './e2e/app';
+
+interface Operation {
+  /** `Controller_method`, the default operationId of @nestjs/swagger. */
+  id: string;
+  isPublic: boolean;
+}
+
+/**
+ * The OpenAPI document must describe the protection each route REALLY has (plan Step 14):
+ *   - protected → `access_token` cookie security, and 401 / 403 / 503 documented;
+ *   - public    → no `access_token` security (it would tell clients to send a session that the
+ *                 route ignores, or hide that the route is reachable without one).
+ *
+ * Which routes are public is read from the same `@Public()` metadata the guards use, not from a
+ * list in this file, so a route added later is checked without anyone remembering to add it here.
+ */
+describe('OpenAPI document matches route protection (e2e, Step 14)', () => {
+  let app: NestFastifyApplication;
+  let document: OpenAPIObject;
+  let operations: Operation[];
+
+  beforeAll(async () => {
+    app = await createE2eApp();
+    document = buildApiDocument(app);
+    operations = discoverOperations(app);
+  });
+  afterAll(async () => {
+    await app.close();
+  });
+
+  /** Every documented operation, keyed by operationId. */
+  const documented = (): Map<string, OperationObject> => {
+    const byId = new Map<string, OperationObject>();
+    for (const pathItem of Object.values(document.paths)) {
+      for (const op of Object.values(pathItem) as OperationObject[]) {
+        if (op?.operationId) byId.set(op.operationId, op);
+      }
+    }
+    return byId;
+  };
+
+  const usesAccessCookie = (op: OperationObject): boolean =>
+    (op.security ?? []).some((req) => ACCESS_TOKEN_COOKIE in req);
+
+  it('finds the routes (sanity: discovery and the document agree)', () => {
+    const ids = operations.map((o) => o.id);
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        'AuthController_login',
+        'UsersController_getById',
+        'UserRolesController_replace',
+        'HealthController_ready',
+      ]),
+    );
+    for (const id of ids) {
+      expect(documented().has(id)).toBe(true);
+    }
+  });
+
+  it('every protected operation: access_token cookie + 401, 403 and 503', () => {
+    const problems: string[] = [];
+    for (const { id } of operations.filter((o) => !o.isPublic)) {
+      const op = documented().get(id)!;
+      if (!usesAccessCookie(op))
+        problems.push(`${id}: no access_token security`);
+      for (const status of ['401', '403', '503']) {
+        if (!(status in op.responses))
+          problems.push(`${id}: ${status} missing`);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it('no public operation claims the access_token cookie', () => {
+    const problems = operations
+      .filter((o) => o.isPublic)
+      .filter((o) => usesAccessCookie(documented().get(o.id)!))
+      .map((o) => o.id);
+    expect(problems).toEqual([]);
+  });
+
+  it('the refresh route documents its own cookie, not the access one', () => {
+    const refresh = documented().get('AuthController_refresh')!;
+    expect(refresh.security).toEqual([{ refresh_token: [] }]);
+  });
+});
+
+/** Every HTTP route of every controller, with its effective `@Public()` (method or class). */
+function discoverOperations(app: NestFastifyApplication): Operation[] {
+  const discovery = app.get(DiscoveryService);
+  const scanner = app.get(MetadataScanner);
+  const reflector = app.get(Reflector);
+
+  return discovery.getControllers().flatMap(({ metatype, instance }) => {
+    if (!metatype || !instance) return [];
+    const controller = metatype as new (...args: never[]) => object;
+    const prototype = Object.getPrototypeOf(instance) as object;
+
+    return scanner
+      .getAllMethodNames(prototype)
+      .filter(
+        (name) =>
+          reflector.get<RequestMethod | undefined>(
+            METHOD_METADATA,
+            (prototype as Record<string, () => unknown>)[name],
+          ) !== undefined,
+      )
+      .map((name) => ({
+        id: `${controller.name}_${name}`,
+        isPublic:
+          reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
+            (prototype as Record<string, () => unknown>)[name],
+            controller,
+          ]) === true,
+      }));
+  });
+}

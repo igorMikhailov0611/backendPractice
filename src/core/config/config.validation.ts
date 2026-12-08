@@ -184,6 +184,16 @@ export const configValidationSchema = Joi.object<Config>({
   FRONTEND_BASE_URL: Joi.string()
     .uri({ scheme: ['http', 'https'] })
     .required(),
+
+  /**
+   * RBAC initial load. A malformed id stops the boot (a typo must not silently skip the bootstrap);
+   * '' or unset = no bootstrap, the empty policy denies everything until it is set.
+   */
+  RBAC_BOOTSTRAP_ADMIN_USER_ID: Joi.string()
+    .uuid()
+    .allow('')
+    .optional()
+    .default(''),
 })
   .and('SMTP_USER', 'SMTP_PASS')
   .custom(distinctSecrets);

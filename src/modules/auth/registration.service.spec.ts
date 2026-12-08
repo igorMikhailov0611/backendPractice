@@ -7,6 +7,7 @@ import { ConfigService } from '@/core/config/config.service';
 import { ApiException } from '@/core/http/api-exception';
 import { MailDeliveryError } from '@/modules/mail/mail-delivery.error';
 import { MailService } from '@/modules/mail/mail.service';
+import { RoleAssignment } from '@/modules/rbac/role-assignment.service';
 import { User, UserStatus } from '@/modules/users/entities/user.entity';
 import { UsersService } from '@/modules/users/users.service';
 
@@ -20,7 +21,9 @@ import { RegistrationService } from './registration.service';
 
 // @Transactional() needs a real DataSource. In unit tests it becomes a no-op decorator:
 // atomicity is the database's job and is covered by e2e tests, not by mocks.
+// The rest of the module stays real: RoleAssignment (imported for its DI token) reads `Propagation`.
 jest.mock('typeorm-transactional', () => ({
+  ...jest.requireActual<object>('typeorm-transactional'),
   Transactional: () => () => undefined,
 }));
 
@@ -49,6 +52,7 @@ describe('RegistrationService', () => {
     sendRegistrationOtp: jest.fn(),
     sendRegistrationMagicLink: jest.fn(),
   };
+  const roles = { assignDefaultRole: jest.fn() };
   let config: Record<string, unknown>;
 
   const dto = { email: 'a@example.com', password: 'secret12' };
@@ -80,6 +84,7 @@ describe('RegistrationService', () => {
     );
     challenges.update.mockResolvedValue({ affected: 1 });
     hasher.hash.mockResolvedValue('$argon2id$hash');
+    roles.assignDefaultRole.mockResolvedValue(true);
     secrets.generateOtp.mockReturnValue('123456');
     secrets.generateMagicToken.mockReturnValue('magic-token');
     secrets.hmac.mockReturnValue('a'.repeat(64));
@@ -96,6 +101,7 @@ describe('RegistrationService', () => {
         { provide: ChallengeSecrets, useValue: secrets },
         { provide: MailService, useValue: mail },
         { provide: ConfigService, useValue: { get: (k: string) => config[k] } },
+        { provide: RoleAssignment, useValue: roles },
       ],
     }).compile();
 
@@ -128,6 +134,20 @@ describe('RegistrationService', () => {
       });
     });
 
+    it('assigns the default role to the new user (same transaction, plan B)', async () => {
+      await service.register(dto);
+
+      expect(roles.assignDefaultRole).toHaveBeenCalledWith('u1');
+      expect(roles.assignDefaultRole).toHaveBeenCalledTimes(1);
+    });
+
+    it('a failing role assignment fails the registration (nothing is half-created)', async () => {
+      const dbDown = new Error('connection terminated');
+      roles.assignDefaultRole.mockRejectedValue(dbDown);
+
+      await expect(service.register(dto)).rejects.toBe(dbDown);
+    });
+
     it('creates no challenge and sends no email', async () => {
       await service.register(dto);
 
@@ -151,6 +171,7 @@ describe('RegistrationService', () => {
       expect(error.code).toBe('conflict');
       expect(hasher.hash).not.toHaveBeenCalled();
       expect(users.create).not.toHaveBeenCalled();
+      expect(roles.assignDefaultRole).not.toHaveBeenCalled();
     });
 
     it('returns 409 when a parallel request wins the race (unique violation 23505)', async () => {
@@ -160,6 +181,7 @@ describe('RegistrationService', () => {
 
       expect(error).toBeInstanceOf(ApiException);
       expect(error.getStatus()).toBe(409);
+      expect(roles.assignDefaultRole).not.toHaveBeenCalled();
     });
 
     it('rethrows other database errors unchanged (they become a generic 500)', async () => {
@@ -195,6 +217,8 @@ describe('RegistrationService', () => {
       expect(users.create).toHaveBeenCalledWith(
         expect.objectContaining({ status: UserStatus.Pending }),
       );
+      // A pending user gets the role at confirmation, never before (plan B).
+      expect(roles.assignDefaultRole).not.toHaveBeenCalled();
       expect(secrets.hmac).toHaveBeenCalledWith('123456');
       expect(challenges.save).toHaveBeenCalledWith({
         userId: 'u1',
@@ -364,7 +388,29 @@ describe('RegistrationService', () => {
         status: 'active',
       });
       expect(users.activate).toHaveBeenCalledWith('u1');
+      expect(roles.assignDefaultRole).toHaveBeenCalledWith('u1');
       expect(row.consumedAt).toBeInstanceOf(Date);
+    });
+
+    it('the default role is assigned AFTER the activation, never to a pending user', async () => {
+      const order: string[] = [];
+      users.activate.mockImplementation(() => {
+        order.push('activate');
+        return Promise.resolve();
+      });
+      roles.assignDefaultRole.mockImplementation(() => {
+        order.push('assignDefaultRole');
+        return Promise.resolve(true);
+      });
+
+      await service.confirm(otp(RIGHT_CODE));
+
+      expect(order).toEqual(['activate', 'assignDefaultRole']);
+    });
+
+    it('a wrong code assigns no role', async () => {
+      expect(await confirmStatus(otp('000000'))).toBe(400);
+      expect(roles.assignDefaultRole).not.toHaveBeenCalled();
     });
 
     it('loads the challenge with a row lock', async () => {

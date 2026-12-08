@@ -209,4 +209,27 @@ describe('configValidationSchema', () => {
       'FRONTEND_BASE_URL',
     ]);
   });
+
+  describe('RBAC_BOOTSTRAP_ADMIN_USER_ID (rbac doc 1.1)', () => {
+    it("defaults to '' (no bootstrap)", () => {
+      expect((validate().value as Config).RBAC_BOOTSTRAP_ADMIN_USER_ID).toBe(
+        '',
+      );
+    });
+
+    it.each(['', '6f1c2d3e-0000-4000-8000-000000000042'])(
+      'accepts %p',
+      (value) => {
+        expect(
+          errorPaths({ RBAC_BOOTSTRAP_ADMIN_USER_ID: value }),
+        ).toBeUndefined();
+      },
+    );
+
+    it('rejects a malformed id: a typo must stop the boot, not silently skip the bootstrap', () => {
+      expect(errorPaths({ RBAC_BOOTSTRAP_ADMIN_USER_ID: 'admin' })).toEqual([
+        'RBAC_BOOTSTRAP_ADMIN_USER_ID',
+      ]);
+    });
+  });
 });

@@ -63,4 +63,6 @@ async function bootstrap() {
   await app.listen(port);
 }
 
-bootstrap();
+// `void`: nothing to await at the top level. A startup failure is an unhandled rejection, which
+// makes Node exit with code 1: the behaviour we want for a process that could not start.
+void bootstrap();

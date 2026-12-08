@@ -25,7 +25,8 @@ describe('HttpExceptionFilter', () => {
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
   });
 
-  const sent = () => reply.send.mock.calls[0][0];
+  /** The body passed to `reply.send`. `unknown`: it is only ever compared with toEqual/toMatchObject. */
+  const sent = (): unknown => (reply.send.mock.calls as unknown[][])[0][0];
 
   it('uses the explicit code and details of an ApiException', () => {
     filter.catch(
