@@ -149,6 +149,42 @@ describe('RbacService', () => {
     });
   });
 
+  describe('refreshSnapshot (readiness, Step 13)', () => {
+    it('version unchanged → true, no reload', async () => {
+      loader.readVersion.mockResolvedValue(1);
+      loader.load.mockResolvedValue(snapshotAt(1));
+      await rbac.loadInitialSnapshot();
+
+      await expect(rbac.refreshSnapshot()).resolves.toBe(true);
+      expect(loader.load).toHaveBeenCalledTimes(1);
+    });
+
+    it('no snapshot yet → reloads, true, isSnapshotLoaded on', async () => {
+      loader.readVersion.mockResolvedValue(2);
+      loader.load.mockResolvedValue(snapshotAt(2));
+
+      await expect(rbac.refreshSnapshot()).resolves.toBe(true);
+      expect(rbac.isSnapshotLoaded).toBe(true);
+    });
+
+    it('reload fails → false, never throws, snapshot dropped', async () => {
+      loader.readVersion.mockResolvedValue(1);
+      loader.load.mockResolvedValueOnce(snapshotAt(1));
+      await rbac.loadInitialSnapshot();
+      loader.readVersion.mockResolvedValue(2);
+      loader.load.mockRejectedValue(new Error('db down'));
+
+      await expect(rbac.refreshSnapshot()).resolves.toBe(false);
+      expect(rbac.isSnapshotLoaded).toBe(false);
+    });
+
+    it('version read fails → false, never throws', async () => {
+      loader.readVersion.mockRejectedValue(new Error('db down'));
+
+      await expect(rbac.refreshSnapshot()).resolves.toBe(false);
+    });
+  });
+
   describe('single-flight reload', () => {
     it('concurrent calls on a new version share ONE load', async () => {
       loader.readVersion.mockResolvedValue(1);

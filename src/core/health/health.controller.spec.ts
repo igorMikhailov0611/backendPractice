@@ -1,3 +1,4 @@
+import { ServiceUnavailableException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 
 import { HealthController } from './health.controller';
@@ -9,6 +10,7 @@ describe('HealthController', () => {
   const healthService = {
     getEmptyResponse: jest.fn(),
     checkHealth: jest.fn(),
+    checkReadiness: jest.fn(),
   };
   const configService = { get: jest.fn() };
 
@@ -40,5 +42,33 @@ describe('HealthController', () => {
 
     await expect(controller.check()).resolves.toBe('empty');
     expect(healthService.checkHealth).not.toHaveBeenCalled();
+  });
+
+  describe('ready', () => {
+    it('all indicators up → { status: "ok" } only, no dependency details', async () => {
+      healthService.checkReadiness.mockResolvedValue({
+        status: 'ok',
+        info: { database: { status: 'up' } },
+        details: { database: { status: 'up' } },
+      });
+
+      await expect(controller.ready()).resolves.toEqual({ status: 'ok' });
+    });
+
+    it('runs the real checks even when HEALTH_CHECK_ENABLED is "false"', async () => {
+      configService.get.mockReturnValue('false');
+      healthService.checkReadiness.mockResolvedValue({ status: 'ok' });
+
+      await controller.ready();
+
+      expect(healthService.checkReadiness).toHaveBeenCalled();
+    });
+
+    it('an indicator down → the 503 propagates (the global filter shapes the body)', async () => {
+      const down = new ServiceUnavailableException();
+      healthService.checkReadiness.mockRejectedValue(down);
+
+      await expect(controller.ready()).rejects.toBe(down);
+    });
   });
 });

@@ -1,11 +1,15 @@
+import { ServiceUnavailableException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
-import { HealthCheckService } from '@nestjs/terminus';
+import { HealthCheckService, TypeOrmHealthIndicator } from '@nestjs/terminus';
 
 import { HealthService } from './health.service';
+import { RbacHealthIndicator } from './indicators/rbac.health';
 
 describe('HealthService', () => {
   let service: HealthService;
   const healthCheckService = { check: jest.fn() };
+  const db = { pingCheck: jest.fn() };
+  const rbac = { routeDeclarations: jest.fn(), snapshot: jest.fn() };
 
   beforeEach(async () => {
     jest.resetAllMocks();
@@ -14,6 +18,8 @@ describe('HealthService', () => {
       providers: [
         HealthService,
         { provide: HealthCheckService, useValue: healthCheckService },
+        { provide: TypeOrmHealthIndicator, useValue: db },
+        { provide: RbacHealthIndicator, useValue: rbac },
       ],
     }).compile();
 
@@ -30,5 +36,36 @@ describe('HealthService', () => {
 
     await expect(service.checkHealth()).resolves.toBe(result);
     expect(healthCheckService.check).toHaveBeenCalledWith([]);
+  });
+
+  it('liveness runs NO dependency checks (a DB outage must not restart the process)', async () => {
+    healthCheckService.check.mockResolvedValue({ status: 'ok' });
+
+    await service.checkHealth();
+
+    expect(db.pingCheck).not.toHaveBeenCalled();
+    expect(rbac.snapshot).not.toHaveBeenCalled();
+  });
+
+  it('readiness runs the DB ping, route declarations and snapshot indicators', async () => {
+    healthCheckService.check.mockImplementation((checks: (() => unknown)[]) =>
+      Promise.all(checks.map((c) => c())),
+    );
+    db.pingCheck.mockResolvedValue({ database: { status: 'up' } });
+    rbac.routeDeclarations.mockReturnValue({});
+    rbac.snapshot.mockResolvedValue({});
+
+    await service.checkReadiness();
+
+    expect(db.pingCheck).toHaveBeenCalledWith('database', { timeout: 1000 });
+    expect(rbac.routeDeclarations).toHaveBeenCalledWith('route_declarations');
+    expect(rbac.snapshot).toHaveBeenCalledWith('rbac_snapshot');
+  });
+
+  it('readiness propagates the 503 Terminus throws when an indicator is down', async () => {
+    const down = new ServiceUnavailableException({ status: 'error' });
+    healthCheckService.check.mockRejectedValue(down);
+
+    await expect(service.checkReadiness()).rejects.toBe(down);
   });
 });

@@ -63,6 +63,20 @@ export class RbacService {
     return this.snapshot !== null;
   }
 
+  /**
+   * The same version check + (single-flight) reload a protected request runs, without a user.
+   * Never throws: true = a snapshot matching the DB version is in memory now; false = the version
+   * could not be read or the reload failed (both already logged by currentSnapshot/reload).
+   */
+  async refreshSnapshot(): Promise<boolean> {
+    try {
+      await this.currentSnapshot();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private async currentSnapshot(): Promise<PolicySnapshot> {
     let dbVersion: number;
     try {
