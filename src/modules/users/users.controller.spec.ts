@@ -1,5 +1,6 @@
 import { Test } from '@nestjs/testing';
 
+import { ConfigService } from '@/core/config/config.service';
 import { ApiException } from '@/core/http/api-exception';
 import { OwnershipService } from '@/modules/rbac/ownership.service';
 
@@ -14,6 +15,8 @@ const user = (id: string): User => ({
   id,
   email: 'someone@example.com',
   passwordHash: '$argon2id$secret',
+  displayName: null,
+  photoKey: null,
   status: UserStatus.Active,
   createdAt: new Date('2026-12-01T00:00:00Z'),
   updatedAt: new Date('2026-12-02T00:00:00Z'),
@@ -53,6 +56,10 @@ describe('UsersController.getById', () => {
       providers: [
         { provide: UsersService, useValue: users },
         { provide: OwnershipService, useValue: ownership },
+        {
+          provide: ConfigService,
+          useValue: { get: () => 'https://api.example.test' },
+        },
       ],
     }).compile();
     controller = moduleRef.get(UsersController);

@@ -12,6 +12,7 @@ import {
 } from '@nestjs/swagger';
 import { isUUID } from 'class-validator';
 
+import { ConfigService } from '@/core/config/config.service';
 import { ApiException } from '@/core/http/api-exception';
 import { ErrorResponseDto } from '@/core/http/error-response.dto';
 import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
@@ -42,6 +43,7 @@ export class UsersController {
   constructor(
     private readonly users: UsersService,
     private readonly ownership: OwnershipService,
+    private readonly config: ConfigService,
   ) {}
 
   /**
@@ -101,6 +103,6 @@ export class UsersController {
         'User not found',
       );
     }
-    return toSafeProfile(user);
+    return toSafeProfile(user, this.config.get('PUBLIC_API_BASE_URL'));
   }
 }
