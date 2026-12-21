@@ -90,6 +90,56 @@ describe('OpenAPI document matches route protection (e2e, Step 14)', () => {
     expect(problems).toEqual([]);
   });
 
+  it('every documented error response is application/json only (the ErrorResponseDto shape)', () => {
+    // Catches an operation-level @ApiProduces leaking onto the errors: the photo route once
+    // documented its 404/503 as image/webp, so a generated client would decode errors as images.
+    const problems: string[] = [];
+    for (const [id, op] of documented()) {
+      for (const [status, response] of Object.entries(op.responses)) {
+        if (Number(status) < 400) continue;
+        const types = Object.keys(
+          (response as { content?: object }).content ?? {},
+        );
+        if (types.join() !== 'application/json')
+          problems.push(`${id} ${status}: ${types.join() || 'no content'}`);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  describe('users routes (viewing plan Step 8)', () => {
+    it.each(['UsersController_getById', 'UsersController_getPhoto'])(
+      '%s documents 400, 404 and 429, and the userId format',
+      (id) => {
+        const op = documented().get(id)!;
+
+        expect(Object.keys(op.responses)).toEqual(
+          expect.arrayContaining(['200', '400', '404', '429']),
+        );
+        expect(op.parameters).toEqual([
+          expect.objectContaining({
+            name: 'userId',
+            in: 'path',
+            schema: expect.objectContaining({
+              pattern: '^[A-Za-z0-9_-]+$',
+              maxLength: 128,
+            }) as unknown,
+          }),
+        ]);
+      },
+    );
+
+    it('the photo 200 is image/webp binary, and nothing else', () => {
+      const ok = documented().get('UsersController_getPhoto')!.responses[
+        '200'
+      ] as { content: Record<string, unknown> };
+
+      expect(ok.content).toEqual({
+        'image/webp': { schema: { type: 'string', format: 'binary' } },
+      });
+    });
+  });
+
   it('the refresh route documents its own cookie, not the access one', () => {
     const refresh = documented().get('AuthController_refresh')!;
     expect(refresh.security).toEqual([{ refresh_token: [] }]);

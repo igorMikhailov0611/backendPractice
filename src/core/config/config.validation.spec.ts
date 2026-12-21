@@ -250,9 +250,13 @@ describe('configValidationSchema', () => {
     });
 
     describe('NODE_ENV=production', () => {
+      // A valid production storage config, so each case isolates the URL rule.
+      const PROD_STORAGE = { STORAGE_DRIVER: 's3', S3_BUCKET: 'photos' };
+
       it('rejects http', () => {
         expect(
           errorPaths({
+            ...PROD_STORAGE,
             NODE_ENV: 'production',
             PUBLIC_API_BASE_URL: 'http://api.example.test',
           }),
@@ -262,6 +266,7 @@ describe('configValidationSchema', () => {
       it('accepts https', () => {
         expect(
           errorPaths({
+            ...PROD_STORAGE,
             NODE_ENV: 'production',
             PUBLIC_API_BASE_URL: 'https://api.example.test',
           }),
@@ -334,6 +339,65 @@ describe('configValidationSchema', () => {
       expect(errorPaths({ RBAC_BOOTSTRAP_ADMIN_USER_ID: 'admin' })).toEqual([
         'RBAC_BOOTSTRAP_ADMIN_USER_ID',
       ]);
+    });
+  });
+
+  describe('photo storage driver (viewing plan Step 10)', () => {
+    const PROD = {
+      NODE_ENV: 'production',
+      PUBLIC_API_BASE_URL: 'https://api.example.test',
+    };
+    const S3 = { STORAGE_DRIVER: 's3', S3_BUCKET: 'photos' };
+
+    it('defaults to local outside production, with S3 defaults that need no secrets', () => {
+      expect(validate().value).toMatchObject({
+        STORAGE_DRIVER: 'local',
+        S3_REGION: 'us-east-1',
+        S3_FORCE_PATH_STYLE: false,
+      });
+    });
+
+    it('production: no default, the driver must be set', () => {
+      expect(errorPaths(PROD)).toEqual(['STORAGE_DRIVER']);
+    });
+
+    it('production: local is refused (one instance only)', () => {
+      expect(errorPaths({ ...PROD, STORAGE_DRIVER: 'local' })).toEqual([
+        'STORAGE_DRIVER',
+      ]);
+    });
+
+    it('production: s3 with a bucket and no keys (IAM role) is accepted', () => {
+      expect(errorPaths({ ...PROD, ...S3 })).toBeUndefined();
+    });
+
+    it('s3 requires a bucket; local does not', () => {
+      expect(errorPaths({ STORAGE_DRIVER: 's3' })).toEqual(['S3_BUCKET']);
+      expect(errorPaths({ STORAGE_DRIVER: 'local' })).toBeUndefined();
+    });
+
+    it.each([
+      ['Photos', 'upper case'],
+      ['ph', 'too short'],
+      ['-photos', 'starts with a dash'],
+      ['photos/x', 'a slash'],
+    ])('rejects the bucket name %p (%s)', (bucket) => {
+      expect(errorPaths({ ...S3, S3_BUCKET: bucket })).toEqual(['S3_BUCKET']);
+    });
+
+    it('requires the two S3 keys together', () => {
+      expect(validate({ ...S3, S3_ACCESS_KEY_ID: 'id' }).error).toBeDefined();
+      expect(
+        validate({ ...S3, S3_ACCESS_KEY_ID: 'id', S3_SECRET_ACCESS_KEY: 's' })
+          .error,
+      ).toBeUndefined();
+    });
+
+    it('rejects an endpoint that is not http(s), and an unknown driver', () => {
+      expect(errorPaths({ ...S3, S3_ENDPOINT: 'ftp://x' })).toEqual([
+        'S3_ENDPOINT',
+      ]);
+      expect(errorPaths({ STORAGE_DRIVER: 'gcs' })).toEqual(['STORAGE_DRIVER']);
     });
   });
 });

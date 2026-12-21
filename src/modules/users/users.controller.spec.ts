@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 
-import { StreamableFile } from '@nestjs/common';
+import { Logger, StreamableFile } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { FastifyReply } from 'fastify';
 
@@ -314,6 +314,187 @@ describe('UsersController.getPhoto', () => {
       expect(
         JSON.stringify((error as ApiException).getResponse()),
       ).not.toContain('secret-key');
+    });
+  });
+});
+
+/**
+ * Audit lines (viewing doc 1.5, plan "Audit"): foreign successes and every 404 after admission are
+ * logged as `users.read …`; own successes are not (they would drown the log in a user's own reads).
+ * Denials / 429 / 503 have their own lines elsewhere, so no `users.read` line for them here.
+ */
+describe('UsersController audit lines', () => {
+  let controller: UsersController;
+  let logs: string[];
+  const users = { findProfileById: jest.fn(), findPhotoRefById: jest.fn() };
+  const ownership = { assertOwnerOrAny: jest.fn() };
+  const storage = { read: jest.fn() };
+  const reply = { header: () => reply } as unknown as FastifyReply;
+  const KEY = `users/${OTHER}/secret-key.webp`;
+
+  beforeEach(async () => {
+    jest.restoreAllMocks();
+    jest.resetAllMocks();
+    logs = [];
+    ownership.assertOwnerOrAny.mockResolvedValue(undefined);
+    users.findProfileById.mockImplementation((id: string) =>
+      Promise.resolve(user(id)),
+    );
+    users.findPhotoRefById.mockImplementation((id: string) =>
+      Promise.resolve({ id, status: UserStatus.Active, photoKey: KEY }),
+    );
+    storage.read.mockImplementation(() =>
+      Promise.resolve({
+        status: 'found',
+        stream: Readable.from([Buffer.from('x')]),
+        size: 1,
+      }),
+    );
+
+    const moduleRef = await Test.createTestingModule({
+      controllers: [UsersController],
+      providers: [
+        { provide: UsersService, useValue: users },
+        { provide: OwnershipService, useValue: ownership },
+        {
+          provide: ConfigService,
+          useValue: { get: () => 'https://api.example.test' },
+        },
+        { provide: StorageAdapter, useValue: storage },
+      ],
+    })
+      .overrideGuard(ProfileThrottleGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
+    controller = moduleRef.get(UsersController);
+
+    for (const level of ['log', 'warn', 'error'] as const) {
+      jest
+        .spyOn(Logger.prototype, level)
+        .mockImplementation((m: string) => void logs.push(m));
+    }
+  });
+
+  const readLines = () => logs.filter((l) => l.startsWith('users.read '));
+  const profile = (userId: string) =>
+    controller.getById({ userId: ME }, { userId }).catch(() => undefined);
+  const photo = (userId: string) =>
+    controller
+      .getPhoto({ userId: ME }, { userId }, reply)
+      .catch(() => undefined);
+
+  describe('what is logged', () => {
+    it("someone else's profile, ok → one line with every field", async () => {
+      await profile(OTHER);
+
+      expect(readLines()).toEqual([
+        expect.stringMatching(
+          new RegExp(
+            `^users\\.read op=profile scope=foreign actorUserId=${ME} ` +
+              `targetUserId=${OTHER} result=ok durationMs=\\d+$`,
+          ),
+        ),
+      ]);
+    });
+
+    it("someone else's photo, ok → op=photo scope=foreign result=ok", async () => {
+      await photo(OTHER);
+
+      expect(readLines()).toEqual([
+        expect.stringMatching(/op=photo scope=foreign .*result=ok/),
+      ]);
+    });
+
+    it.each([
+      ['profile, no such row', () => profile(OTHER), 'profile'],
+      ['profile, not a UUID', () => profile('not_a-uuid'), 'profile'],
+      ['photo, no key', () => photo(OTHER), 'photo'],
+    ])('%s → result=not_found', async (_label, run, op) => {
+      users.findProfileById.mockResolvedValue(null);
+      users.findPhotoRefById.mockResolvedValue({
+        id: OTHER,
+        status: UserStatus.Active,
+        photoKey: null,
+      });
+
+      await run();
+
+      expect(readLines()).toEqual([
+        expect.stringMatching(new RegExp(`op=${op} .*result=not_found`)),
+      ]);
+    });
+
+    it('own id, not found → still logged, as scope=self', async () => {
+      users.findProfileById.mockResolvedValue(null);
+
+      await profile(ME);
+
+      expect(readLines()).toEqual([
+        expect.stringMatching(/scope=self .*result=not_found/),
+      ]);
+    });
+
+    it('compares ids AS SENT: the own id in upper case is scope=foreign', async () => {
+      await profile(ME.toUpperCase());
+
+      expect(readLines()).toEqual([expect.stringContaining('scope=foreign')]);
+    });
+  });
+
+  describe('what is NOT logged', () => {
+    it.each([
+      ['own profile', () => profile(ME)],
+      ['own photo', () => photo(ME)],
+    ])('%s, ok → no users.read line', async (_label, run) => {
+      await run();
+
+      expect(readLines()).toEqual([]);
+    });
+
+    it('ownership denied → no users.read line (OwnershipService logs it)', async () => {
+      ownership.assertOwnerOrAny.mockRejectedValue(
+        new ApiException(403, 'permission_denied', 'denied'),
+      );
+
+      await profile(OTHER);
+      await photo(OTHER);
+
+      expect(readLines()).toEqual([]);
+    });
+
+    it.each(['not_found', 'unavailable'] as const)(
+      'storage %s → its own 503 line, no users.read result line',
+      async (status) => {
+        storage.read.mockResolvedValue({ status });
+
+        await photo(OTHER);
+
+        expect(readLines()).toEqual([]);
+        expect(logs).toEqual([
+          expect.stringMatching(
+            /^(users\.photo_inconsistent|storage\.unavailable) /,
+          ),
+        ]);
+      },
+    );
+
+    it('never logs the email, the display name, the photo key or the photo URL', async () => {
+      users.findProfileById.mockResolvedValue({
+        ...user(OTHER),
+        displayName: 'Secret Name',
+        photoKey: KEY,
+      });
+
+      await profile(OTHER);
+      await photo(OTHER);
+      storage.read.mockResolvedValue({ status: 'not_found' });
+      await photo(OTHER);
+
+      const all = logs.join('\n');
+      expect(all).not.toContain('someone@example.com');
+      expect(all).not.toContain('Secret Name');
+      expect(all).not.toContain('secret-key');
+      expect(all).not.toContain('https://');
     });
   });
 });

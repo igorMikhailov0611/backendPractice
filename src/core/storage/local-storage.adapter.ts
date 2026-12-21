@@ -3,6 +3,7 @@ import { type FileHandle, open, unlink } from 'node:fs/promises';
 import { isAbsolute, resolve, sep } from 'node:path';
 
 import {
+  isWellFormedKey,
   StorageAdapter,
   type StorageDeleteResult,
   type StorageNotFound,
@@ -22,21 +23,14 @@ const UNAVAILABLE: StorageUnavailable = { status: 'unavailable' };
  * escape the storage root (path traversal: `../../etc/passwd`, `/etc/passwd`).
  *
  * Two independent layers, so one mistake in either is not enough to escape:
- * 1. The key's shape. A `..` SEGMENT is refused even when it would stay inside the root: a key has one
- *    spelling, so two keys can't name one object. `a..b.webp` is a normal name and passes.
- *    A backslash is a separator on Windows, and a NUL byte ends the string in the OS call.
+ * 1. The key's shape: `isWellFormedKey`, shared with every driver. `isAbsolute` on top of it, for
+ *    the platform's own idea of absolute (e.g. `C:\…` on Windows).
  * 2. The resolved path must start with `root + sep`. Plain `root` would let `/srv/storage-evil` pass
  *    a check for `/srv/storage`.
  * Symlinks inside the root are not followed up here: nothing in the app creates them.
  */
 export function resolveKey(root: string, key: string): string | null {
-  if (
-    key === '' ||
-    isAbsolute(key) ||
-    key.includes('\\') ||
-    key.includes('\0') ||
-    key.split('/').includes('..')
-  ) {
+  if (!isWellFormedKey(key) || isAbsolute(key)) {
     return null;
   }
 

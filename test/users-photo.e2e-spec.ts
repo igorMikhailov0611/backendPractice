@@ -195,6 +195,22 @@ describe('GET /users/{userId}/photo (e2e, viewing Step 6)', () => {
       },
     );
 
+    it.each(['pending', 'blocked'])(
+      'status %s is still viewable: key AND object present → 200 with the bytes',
+      async (status) => {
+        await givePhoto(plain.id);
+        await db.query('UPDATE users SET status = $1 WHERE id = $2', [
+          status,
+          plain.id,
+        ]);
+
+        const res = await get(admin.token, plain.id);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.rawPayload.equals(PHOTO_BYTES)).toBe(true);
+      },
+    );
+
     it('admin, made-up uuid → 404', async () => {
       const res = await get(admin.token, randomUUID());
 

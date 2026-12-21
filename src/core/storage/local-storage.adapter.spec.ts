@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 
 import { LocalStorageAdapter, resolveKey } from './local-storage.adapter';
+import { describeStorageAdapterContract } from './storage-adapter.contract';
 
 const collect = async (stream: Readable): Promise<Buffer> => {
   const chunks: Buffer[] = [];
@@ -224,4 +225,17 @@ describe('LocalStorageAdapter', () => {
       }
     });
   });
+});
+
+/** The driver-agnostic contract (storage-adapter.contract.ts), here on a throwaway directory. */
+describeStorageAdapterContract('local', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'storage-contract-'));
+  return {
+    adapter: new LocalStorageAdapter(root),
+    put: async (key, bytes) => {
+      await mkdir(join(root, key, '..'), { recursive: true });
+      await writeFile(join(root, key), bytes);
+    },
+    cleanup: () => rm(root, { recursive: true, force: true }),
+  };
 });

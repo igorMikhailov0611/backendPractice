@@ -98,6 +98,26 @@ export interface Config {
   STORAGE_LOCAL_ROOT?: string;
 
   /**
+   * Which photo storage runs (viewing plan Step 10). `local`: one directory, one instance, dev/test
+   * only. `s3`: any S3-compatible store (AWS S3, MinIO, SeaweedFS…), required when NODE_ENV=production.
+   */
+  STORAGE_DRIVER?: 'local' | 's3';
+
+  /** S3 driver: the bucket that holds the photos. Required when STORAGE_DRIVER=s3. */
+  S3_BUCKET?: string;
+  S3_REGION?: string;
+  /** Unset = AWS itself. Set for a self-hosted store, e.g. `http://localhost:8333`. */
+  S3_ENDPOINT?: string;
+  /** `bucket` in the PATH (`host/bucket/key`), not the hostname: what self-hosted stores expect. */
+  S3_FORCE_PATH_STYLE?: boolean;
+  /**
+   * Both or neither. Neither = the SDK's default credential chain (e.g. an IAM role in production),
+   * so no long-lived key has to live in the environment there.
+   */
+  S3_ACCESS_KEY_ID?: string;
+  S3_SECRET_ACCESS_KEY?: string;
+
+  /**
    * Max `GET /users/{id}` + `GET /users/{id}/photo` requests per minute per AUTHENTICATED USER
    * (not per IP): for the caller's own id, and for anyone else's (all foreign ids share one bucket).
    */

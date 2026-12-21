@@ -36,7 +36,7 @@ still covers what the doc leaves open: the error `code` values and the response 
 | A valid-format id that is not a UUID | — | **404** after every permission check, **without a DB query** (Postgres would raise `22P02` on the `uuid` column → 500) |
 | `photoUrl` | Spec: `/users/{userId}/photo` (relative) | Absolute: `PUBLIC_API_BASE_URL + /users/{id}/photo`. `null` when there is no key, or the status is `deleting` / `deleted` |
 | What the profile query selects | Today: `findOneBy` loads every column, `password_hash` included | Explicit `select` of the 7 profile columns + `photo_key`. The photo query selects `id, status, photo_key` |
-| Storage | Spec: `local-storage` in dev/test, `s3-storage` in production | Interface + local adapter now. The S3 adapter + MinIO come in an optional later step (developer's decision). The local driver is refused at startup when `NODE_ENV=production` |
+| Storage | Spec: `local-storage` in dev/test, `s3-storage` in production | Interface + local adapter (Step 5), then the S3 adapter (Step 10). `STORAGE_DRIVER` picks one at startup; production must set `s3` explicitly, and the local driver is refused there. Dev/test run SeaweedFS as the S3-compatible store: MinIO no longer publishes images that can be pulled without a login, and the adapter only speaks the S3 API |
 | Rate limit | Only the global per-IP limit | Per **user**: 120/min for the user's own profile and photo, 60/min for someone else's. Configurable, so e2e tests can lower it |
 | Display-name write rules | Doc: trim, NFC, 1–80 code points, no control chars | Belong to **profile editing**. Here: only the DB `CHECK` as a safety net |
 
@@ -85,8 +85,13 @@ Steps 1–4 as above. Then:
 ## Storage boundary (`src/core/storage/`)
 
 - `StorageAdapter` (an abstract class, used as the DI token): `read(key)` → `found {stream}` | `not_found` | `unavailable`; `delete(key)`.
-- `LocalStorageAdapter`: root directory from `STORAGE_LOCAL_ROOT`. Keys containing `..` or starting with `/` are
-  rejected (path traversal). `ENOENT` → `not_found`, any other error → `unavailable`.
+- Key shape shared by every driver (`isWellFormedKey`): keys that are empty, start with `/`, or contain a `..`
+  segment, a backslash or NUL are rejected → `not_found`, without touching the storage.
+- `LocalStorageAdapter`: root directory from `STORAGE_LOCAL_ROOT`, plus a root-prefix check (path traversal).
+  `ENOENT` → `not_found`, any other error → `unavailable`.
+- `S3StorageAdapter`: one bucket. Only the error name `NoSuchKey` → `not_found`; everything else (`NoSuchBucket`,
+  403s, timeouts, network) → `unavailable`, logged by name only. Timeouts set explicitly (the SDK has none).
+  `delete` of a missing key reports `deleted` (S3 answers 204 either way).
 - The key, the path, the bucket and the storage headers never reach a response or a log line.
 
 ## Audit (doc 1.5)
@@ -103,7 +108,13 @@ Steps 1–4 as above. Then:
 | Key | Default | Notes |
 | --- | --- | --- |
 | `PUBLIC_API_BASE_URL` | — (required) | `https` required in production, `http` allowed otherwise; no trailing slash |
+| `STORAGE_DRIVER` | `local`; **none in production** | `local` \| `s3`. Production must set `s3` explicitly (a default would boot single-instance storage) |
 | `STORAGE_LOCAL_ROOT` | `./storage` | Local adapter only |
+| `S3_BUCKET` | — | Required when `STORAGE_DRIVER=s3`; S3 bucket naming rules |
+| `S3_REGION` | `us-east-1` | |
+| `S3_ENDPOINT` | — | `http(s)` URL of a self-hosted store (dev: `http://localhost:8333`); unset = AWS itself |
+| `S3_FORCE_PATH_STYLE` | `false` | `true` for self-hosted stores (`host/bucket/key`) |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | — | Both or neither. Neither = the SDK's default credential chain (e.g. an IAM role in production). docker compose refuses to start without them |
 | `PROFILE_RATE_LIMIT_SELF` | 120 | per user per minute |
 | `PROFILE_RATE_LIMIT_FOREIGN` | 60 | per user per minute |
 
@@ -119,9 +130,9 @@ Steps 1–4 as above. Then:
 | 5 | `StorageAdapter` + `LocalStorageAdapter` + `StorageModule` | `local-storage.adapter.spec.ts` (temp dir) |
 | 6 | `GET /users/{userId}/photo` | controller spec + `users-photo.e2e-spec.ts` |
 | 7 | Per-user rate limit (`ProfileThrottleGuard`) | e2e with lowered limits |
-| 8 | Audit lines, OpenAPI, optional storage readiness | `openapi.e2e-spec.ts`, log assertions |
+| 8 | Audit lines, OpenAPI. Storage readiness **skipped**: photos are not needed by every request, so a storage outage must not take an instance (or, with one shared bucket, every instance) out of rotation; the per-request 503 + `storage.unavailable` log cover it | `openapi.e2e-spec.ts`, log assertions |
 | 9 | e2e matrix + coverage ≥ 80% | `npm run test:e2e && npm run test:cov` |
-| 10 | *(optional, deferred)* S3 adapter + MinIO | the same adapter tests against MinIO |
+| 10 | *(optional)* S3 adapter + SeaweedFS in docker compose + `STORAGE_DRIVER` | the shared contract (`storage-adapter.contract.ts`) against both drivers: `local-storage.adapter.spec.ts` and `storage-s3.e2e-spec.ts` |
 
 ## Test matrix (Step 9)
 

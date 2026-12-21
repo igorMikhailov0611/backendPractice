@@ -29,6 +29,24 @@ export type StorageDeleteResult =
   | StorageUnavailable;
 
 /**
+ * The key shape every driver accepts (the first layer of `resolveKey`, now shared). Keys come from
+ * our own DB, but a bad row must address nothing, on any driver, so the contract is the same:
+ * - not empty, not absolute (`/x`), no backslash (a separator on Windows), no NUL (ends a C string);
+ * - no `..` SEGMENT. On disk it would climb out of the root; on S3 it is a different key that some
+ *   stores normalize and others refuse (400). Either way, one object has exactly one spelling.
+ *   `a..b.webp` is a normal name and passes.
+ */
+export function isWellFormedKey(key: string): boolean {
+  return (
+    key !== '' &&
+    !key.startsWith('/') &&
+    !key.includes('\\') &&
+    !key.includes('\0') &&
+    !key.split('/').includes('..')
+  );
+}
+
+/**
  * The photo storage boundary (viewing doc 1.3.4): `read(key)` and `delete(key)` with unambiguous
  * results. Callers never see a path, a bucket, a driver error or its message, so the implementation
  * (local disk now, S3 later) can change without touching the HTTP contract or the schema.

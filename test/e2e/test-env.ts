@@ -42,3 +42,7 @@ process.env.RBAC_BOOTSTRAP_ADMIN_USER_ID = '';
 // root ONCE at boot, so it must be set here (overrideConfig would be too late). Tests write the
 // files they need with `writePhoto` (users-photo.e2e-spec.ts).
 process.env.STORAGE_LOCAL_ROOT = join(tmpdir(), 'backend-practice-e2e-storage');
+
+// The HTTP e2e tests write photos as files under the root above, so the app must use the local driver
+// whatever the developer's .env says. The S3 driver is tested on its own: storage-s3.e2e-spec.ts.
+process.env.STORAGE_DRIVER = 'local';

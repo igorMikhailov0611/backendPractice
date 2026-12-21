@@ -159,6 +159,22 @@ describe('GET /users/{userId} (e2e, viewing Step 4)', () => {
       },
     );
 
+    it('plain user: an existing id and a made-up one are INDISTINGUISHABLE (anti-enumeration)', async () => {
+      const existing = await get(plain.token, admin.id);
+      const ghost = await get(plain.token, randomUUID());
+
+      // Pin the status: two identical 500s must not pass as "indistinguishable".
+      expect(existing.statusCode).toBe(403);
+      expect(ghost.statusCode).toBe(403);
+      expect(existing.json()).toMatchObject({ code: 'permission_denied' });
+      // The raw body, not the parsed one: a different key order or whitespace is a signal too.
+      expect(ghost.body).toBe(existing.body);
+      // Only headers that depend on the response; `date` etc. differ for unrelated reasons.
+      for (const header of ['content-type', 'content-length', 'retry-after']) {
+        expect(ghost.headers[header]).toBe(existing.headers[header]);
+      }
+    });
+
     it('a user with no roles and a bad-format id → 403, not 400 (guards run before pipes)', async () => {
       await stripRoles(plain.id);
 
@@ -208,6 +224,41 @@ describe('GET /users/{userId} (e2e, viewing Step 4)', () => {
       expect(res.statusCode).toBe(200);
       expect(res.json()).toMatchObject({ id: plain.id });
     });
+  });
+
+  /**
+   * Viewing doc 1.2: every status of the TARGET is viewable (only the CALLER must be active, see
+   * access-token.e2e-spec.ts). `photoUrl` follows `isPhotoVisible`: null for deleting/deleted even
+   * when the row still holds a key, because the photo endpoint answers 404 for them.
+   */
+  describe('target status (viewing Step 9 matrix)', () => {
+    it.each([
+      ['pending', true],
+      ['active', true],
+      ['blocked', true],
+      ['deleting', false],
+      ['deleted', false],
+    ] as const)(
+      'admin reads a %s user → 200 with that status, photoUrl present: %s',
+      async (status, hasPhotoUrl) => {
+        await db.query(
+          'UPDATE users SET status = $1, photo_key = $2 WHERE id = $3',
+          [status, `users/${plain.id}/secret-key.webp`, plain.id],
+        );
+
+        const res = await get(admin.token, plain.id);
+
+        expect(res.statusCode).toBe(200);
+        const body = res.json<{ status: string; photoUrl: string | null }>();
+        expect(body.status).toBe(status);
+        if (hasPhotoUrl) {
+          expect(body.photoUrl).toMatch(/\/users\/.+\/photo$/);
+        } else {
+          expect(body.photoUrl).toBeNull();
+        }
+        expect(res.body).not.toContain('secret-key');
+      },
+    );
   });
 
   describe('long ids reach the handler (Fastify maxParamLength > 128)', () => {

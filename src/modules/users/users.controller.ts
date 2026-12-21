@@ -14,7 +14,6 @@ import {
   ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
-  ApiProduces,
   ApiServiceUnavailableResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
@@ -44,6 +43,12 @@ import {
 import { UserIdParamDto } from './dto/user-id-param.dto';
 import { ProfileThrottleGuard } from './guards/profile-throttle.guard';
 import { UsersService } from './users.service';
+
+/** The `op=` of the audit line: which of the two read operations ran. */
+export type ReadOp = 'profile' | 'photo';
+
+/** The `result=` of the audit line. Denials, 429s and 503s have their own lines elsewhere. */
+export type ReadResult = 'ok' | 'not_found';
 
 /** Photos are stored as WebP only (the upload converts them); the type is fixed, never sniffed. */
 export const PHOTO_CONTENT_TYPE = 'image/webp';
@@ -118,16 +123,19 @@ export class UsersController {
     @CurrentUser() actor: AuthenticatedUser,
     @Param() { userId }: UserIdParamDto,
   ): Promise<SafeProfileDto> {
+    const startedAt = performance.now();
     const row = (await this.canQuery(actor, userId, 'getById'))
       ? await this.users.findProfileById(userId)
       : null;
     if (!row) {
+      this.audit('profile', actor.userId, userId, 'not_found', startedAt);
       throw new ApiException(
         HttpStatus.NOT_FOUND,
         'not_found',
         'User not found',
       );
     }
+    this.audit('profile', actor.userId, userId, 'ok', startedAt);
     return toSafeProfile(row, this.config.get('PUBLIC_API_BASE_URL'));
   }
 
@@ -143,10 +151,13 @@ export class UsersController {
    */
   @Get(':userId/photo')
   @RequirePermission('users', 'read')
-  @ApiProduces(PHOTO_CONTENT_TYPE)
+  // `content` on the 200 only, NOT `@ApiProduces`: that sets the media type of every response
+  // declared on this method, so the 404/503 below would claim image/webp while they send JSON.
   @ApiOkResponse({
     description: 'The photo bytes',
-    schema: { type: 'string', format: 'binary' },
+    content: {
+      [PHOTO_CONTENT_TYPE]: { schema: { type: 'string', format: 'binary' } },
+    },
   })
   @ApiNotFoundResponse({
     type: ErrorResponseDto,
@@ -164,10 +175,12 @@ export class UsersController {
     @Param() { userId }: UserIdParamDto,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<StreamableFile> {
+    const startedAt = performance.now();
     const ref = (await this.canQuery(actor, userId, 'getPhoto'))
       ? await this.users.findPhotoRefById(userId)
       : null;
     if (!ref || !isPhotoVisible(ref)) {
+      this.audit('photo', actor.userId, userId, 'not_found', startedAt);
       throw new ApiException(
         HttpStatus.NOT_FOUND,
         'not_found',
@@ -176,7 +189,40 @@ export class UsersController {
     }
 
     const result = await this.storage.read(ref.photoKey);
-    return this.toPhotoResponse(result, reply, ref.id);
+    // Throws the 503s (with their own log lines), so the audit below only runs for a found photo.
+    const file = this.toPhotoResponse(result, reply, ref.id);
+    this.audit('photo', actor.userId, userId, 'ok', startedAt);
+    return file;
+  }
+
+  /**
+   * The read audit line (viewing doc 1.5, plan "Audit"), written once the outcome is known:
+   *   `users.read op=… scope=self|foreign actorUserId=… [targetUserId=…] result=ok|not_found durationMs=…`
+   * `requestId=` is appended by AppLogger (request context), so it is not passed here.
+   *
+   * Only reached AFTER ownership passed, so `targetUserId` is an id the caller was allowed to look up
+   * (doc: "targetUserId after admission to the lookup"). It already matched `[A-Za-z0-9_-]{1,128}`,
+   * so it cannot inject a fake `key=value` or a newline into the line.
+   * `startedAt` is `performance.now()` at handler entry: monotonic, unlike Date.now() (clock jumps).
+   */
+  private audit(
+    op: ReadOp,
+    actorUserId: string,
+    targetUserId: string,
+    result: ReadResult,
+    startedAt: number,
+  ): void {
+    // Compared as sent, like OwnershipService and ProfileThrottleGuard: `ABC…` is foreign for `abc…`.
+    const scope = actorUserId === targetUserId ? 'self' : 'foreign';
+    // Own successes are routine (every page view loads the own avatar): logging them is noise.
+    // An own 404 is not routine, so it is still logged.
+    if (scope === 'self' && result === 'ok') return;
+
+    const durationMs = Math.round(performance.now() - startedAt);
+    this.logger.log(
+      `users.read op=${op} scope=${scope} actorUserId=${actorUserId} ` +
+        `targetUserId=${targetUserId} result=${result} durationMs=${durationMs}`,
+    );
   }
 
   /**

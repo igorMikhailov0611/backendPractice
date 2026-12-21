@@ -225,15 +225,40 @@ export const configValidationSchema = Joi.object<Config>({
     })
     .custom(apiBaseUrl),
 
-  /**
-   * Local photo storage root. The production refusal is not here but in StorageModule: it is about
-   * which storage DRIVER runs, and that choice moves to its own key when the S3 adapter arrives.
-   */
+  /** Local photo storage root. Read only when STORAGE_DRIVER=local. */
   STORAGE_LOCAL_ROOT: Joi.string()
     .trim()
     .min(1)
     .optional()
     .default('./storage'),
+
+  /**
+   * Photo storage driver. Production must say `s3` EXPLICITLY: no default there, because a default
+   * of `local` would boot an instance that writes photos the other instances can never see.
+   * (A Joi default is not validated against the rules, so the production branch has none.)
+   */
+  STORAGE_DRIVER: Joi.when('NODE_ENV', {
+    is: 'production',
+    then: Joi.string().valid('s3').required(),
+    otherwise: Joi.string().valid('local', 's3').default('local'),
+  }),
+
+  /** S3 bucket naming rules (3–63 chars, lowercase, digits, `.` and `-`, alphanumeric at both ends). */
+  S3_BUCKET: Joi.string()
+    .pattern(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/)
+    .when('STORAGE_DRIVER', {
+      is: 's3',
+      then: Joi.required(),
+      otherwise: Joi.optional(),
+    }),
+  S3_REGION: Joi.string().trim().min(1).optional().default('us-east-1'),
+  S3_ENDPOINT: Joi.string()
+    .uri({ scheme: ['http', 'https'] })
+    .optional(),
+  S3_FORCE_PATH_STYLE: Joi.boolean().optional().default(false),
+  // Pairing (both or neither) is checked by `.and(...)` below.
+  S3_ACCESS_KEY_ID: Joi.string().min(1).optional(),
+  S3_SECRET_ACCESS_KEY: Joi.string().min(1).optional(),
 
   /**
    * Per-USER limits on profile + photo reads, per minute (viewing doc 1.6). Two buckets: reading
@@ -261,4 +286,5 @@ export const configValidationSchema = Joi.object<Config>({
     .default(''),
 })
   .and('SMTP_USER', 'SMTP_PASS')
+  .and('S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY')
   .custom(distinctSecrets);

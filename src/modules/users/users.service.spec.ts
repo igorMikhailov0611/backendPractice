@@ -11,6 +11,7 @@ describe('UsersService', () => {
     findOneBy: jest.fn(),
     create: jest.fn(),
     save: jest.fn(),
+    update: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -95,5 +96,37 @@ describe('UsersService', () => {
     await expect(service.create(data)).resolves.toBe(saved);
     expect(repo.create).toHaveBeenCalledWith(data);
     expect(repo.save).toHaveBeenCalledWith(entity);
+  });
+
+  it('findById looks the user up by id', async () => {
+    await service.findById('u1');
+
+    expect(repo.findOneBy).toHaveBeenCalledWith({ id: 'u1' });
+  });
+
+  it('findStatusById (every protected request) selects only id and status, never the hash', async () => {
+    await service.findStatusById('u1');
+
+    expect(repo.findOne).toHaveBeenCalledWith({
+      where: { id: 'u1' },
+      select: { id: true, status: true },
+    });
+  });
+
+  it('lockById takes a row write lock (SELECT … FOR UPDATE), the per-user login mutex', async () => {
+    await service.lockById('u1');
+
+    expect(repo.findOne).toHaveBeenCalledWith({
+      where: { id: 'u1' },
+      lock: { mode: 'pessimistic_write' },
+    });
+  });
+
+  it('activate sets the status to active', async () => {
+    await service.activate('u1');
+
+    expect(repo.update).toHaveBeenCalledWith('u1', {
+      status: UserStatus.Active,
+    });
   });
 });

@@ -4,21 +4,29 @@ import { resolve } from 'node:path';
 import { ConfigService } from '@/core/config/config.service';
 
 import { LocalStorageAdapter } from './local-storage.adapter';
+import { createS3Client, S3StorageAdapter } from './s3-storage.adapter';
 import { StorageAdapter } from './storage.adapter';
 
 /**
- * Picks the storage implementation at startup. Throwing here stops the boot: Nest builds every
- * provider before it listens, so a misconfigured storage can never serve a single request.
+ * Picks the storage implementation at startup from STORAGE_DRIVER. Throwing here stops the boot:
+ * Nest builds every provider before it listens, so a misconfigured storage can never serve a request.
  *
- * Local disk only works for ONE instance (spec §1, viewing doc "production uses S3-compatible
- * storage"): a second instance would not see the first one's files. Until the S3 adapter exists
- * (plan Step 10), production has no allowed driver, so it refuses to start.
+ * Joi already refuses `local` in production; the check below is a second layer, so a future config
+ * change (a new default, a relaxed rule) can't quietly put single-instance storage into production.
+ * Local disk only works for ONE instance (spec §1): a second one would not see the first one's files.
  */
 export function createStorageAdapter(config: ConfigService): StorageAdapter {
+  if (config.get('STORAGE_DRIVER') === 's3') {
+    return new S3StorageAdapter(
+      createS3Client(config),
+      config.get('S3_BUCKET'),
+    );
+  }
+
   if (config.get('NODE_ENV') === 'production') {
     throw new Error(
       'Local photo storage is not allowed when NODE_ENV=production: it only works for one instance. ' +
-        'Configure S3-compatible storage.',
+        'Set STORAGE_DRIVER=s3.',
     );
   }
   // resolve(): a relative root is fixed against the working directory ONCE, at startup, so a later
