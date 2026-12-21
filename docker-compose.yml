@@ -26,6 +26,26 @@ services:
       - "1025:1025"
       - "8025:8025"
 
+  # S3-compatible object store for photos (STORAGE_DRIVER=s3), API on :8333. SeaweedFS, not MinIO:
+  # MinIO no longer publishes images that can be pulled without a login. The app only speaks the S3
+  # API, so any S3-compatible store works here. `mini` = master + volume + filer + S3 in one process,
+  # and it creates the dev bucket and the e2e bucket on startup.
+  # The keys are its admin credentials. `:?` makes compose refuse to start without them: an unset key
+  # would otherwise start the store with authentication OFF.
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.59
+    container_name: mnt-seaweedfs
+    command: mini -dir=/data -bucket=${S3_BUCKET:-photos},${S3_BUCKET:-photos}-e2e
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID in .env (see .env.example)}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY in .env (see .env.example)}
+    ports:
+      - "8333:8333"
+    volumes:
+      - seaweedfs_data:/data
+
 volumes:
   postgres_data:
+    driver: local
+  seaweedfs_data:
     driver: local

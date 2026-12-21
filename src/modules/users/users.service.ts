@@ -2,9 +2,19 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
+import type { SafeProfileSource } from './dto/safe-profile.dto';
 import { User, UserStatus } from './entities/user.entity';
 
 export type CreateUserData = Pick<User, 'email' | 'passwordHash' | 'status'>;
+
+/**
+ * What `findProfileById` loads: exactly what the projector reads, never `passwordHash`.
+ * One type for both, so a column the projector starts reading must be added to the select too.
+ */
+export type ProfileRow = SafeProfileSource;
+
+/** What `findPhotoRefById` loads: just enough to decide 404 vs reading storage. */
+export type PhotoRef = Pick<User, 'id' | 'status' | 'photoKey'>;
 
 /**
  * Data access for the `users` table. Other modules go through this service
@@ -27,6 +37,35 @@ export class UsersService {
 
   findById(id: string): Promise<User | null> {
     return this.users.findOneBy({ id });
+  }
+
+  /**
+   * `GET /users/{id}` (viewing plan "What the profile query selects"): the 7 profile sources +
+   * `photo_key` (to compute photoUrl). An explicit select, so `password_hash` never reaches memory
+   * on this path, even if someone later logs or spreads the row by mistake.
+   * `id` must already be a UUID: Postgres rejects anything else on a `uuid` column (22P02 → 500).
+   */
+  findProfileById(id: string): Promise<ProfileRow | null> {
+    return this.users.findOne({
+      where: { id },
+      select: {
+        id: true,
+        email: true,
+        displayName: true,
+        photoKey: true,
+        status: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+  }
+
+  /** `GET /users/{id}/photo`: only what the 404 decision and the storage read need. Same UUID rule. */
+  findPhotoRefById(id: string): Promise<PhotoRef | null> {
+    return this.users.findOne({
+      where: { id },
+      select: { id: true, status: true, photoKey: true },
+    });
   }
 
   /**

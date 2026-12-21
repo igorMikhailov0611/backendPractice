@@ -84,6 +84,47 @@ export interface Config {
   FRONTEND_BASE_URL: string;
 
   /**
+   * Public address of this API, used to build absolute links that point back at it
+   * (user viewing: `photoUrl` = `${PUBLIC_API_BASE_URL}/users/{id}/photo`). No trailing slash;
+   * https is required when NODE_ENV=production.
+   */
+  PUBLIC_API_BASE_URL: string;
+
+  /**
+   * Root directory of the local photo storage (user viewing plan "Storage boundary"). Relative paths
+   * are resolved against the working directory. Local storage is for one instance in development or
+   * test only: StorageModule refuses it when NODE_ENV=production.
+   */
+  STORAGE_LOCAL_ROOT?: string;
+
+  /**
+   * Which photo storage runs (viewing plan Step 10). `local`: one directory, one instance, dev/test
+   * only. `s3`: any S3-compatible store (AWS S3, MinIO, SeaweedFS…), required when NODE_ENV=production.
+   */
+  STORAGE_DRIVER?: 'local' | 's3';
+
+  /** S3 driver: the bucket that holds the photos. Required when STORAGE_DRIVER=s3. */
+  S3_BUCKET?: string;
+  S3_REGION?: string;
+  /** Unset = AWS itself. Set for a self-hosted store, e.g. `http://localhost:8333`. */
+  S3_ENDPOINT?: string;
+  /** `bucket` in the PATH (`host/bucket/key`), not the hostname: what self-hosted stores expect. */
+  S3_FORCE_PATH_STYLE?: boolean;
+  /**
+   * Both or neither. Neither = the SDK's default credential chain (e.g. an IAM role in production),
+   * so no long-lived key has to live in the environment there.
+   */
+  S3_ACCESS_KEY_ID?: string;
+  S3_SECRET_ACCESS_KEY?: string;
+
+  /**
+   * Max `GET /users/{id}` + `GET /users/{id}/photo` requests per minute per AUTHENTICATED USER
+   * (not per IP): for the caller's own id, and for anyone else's (all foreign ids share one bucket).
+   */
+  PROFILE_RATE_LIMIT_SELF?: number;
+  PROFILE_RATE_LIMIT_FOREIGN?: number;
+
+  /**
    * RBAC (rbac_requirements.md §1.1): the existing user who gets `admin` from the initial load.
    * Read only by the bootstrap, which runs only while the RBAC tables are empty. '' = skip it.
    */

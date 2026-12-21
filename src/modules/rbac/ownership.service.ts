@@ -7,7 +7,10 @@ import { RbacService } from './rbac.service';
 export interface OwnershipCheck {
   /** The verified caller, from `request.user.userId`. */
   actorUserId: string;
-  /** Who owns the target. Must already be normalized the same way as `actorUserId` (lowercase). */
+  /**
+   * Who owns the target, exactly as the client sent it. Compared with `===`, without lowercasing or
+   * trimming (viewing doc 1.3.1 "compared … without conversion"): `ABC…` is someone else's id, not yours.
+   */
   ownerUserId: string;
   /** The route's base permission, e.g. `users`. */
   permission: string;
@@ -33,8 +36,10 @@ export class OwnershipService {
   constructor(private readonly rbac: RbacService) {}
 
   /**
-   * Resolves when the caller may act on the target, otherwise throws 403 `ownership_denied`
-   * (and logs `ownership.denied actorUserId= op=`, plan A7). A policy that cannot be read makes
+   * Resolves when the caller may act on the target, otherwise throws 403 `permission_denied`
+   * (and logs `ownership.denied actorUserId= op=`, plan A7). The response code is the same as for a
+   * missing base pair (viewing plan "Where we depart"): the client cannot tell which check refused it,
+   * only the audit line can. A policy that cannot be read makes
    * `rbac.authorize` throw 503 `authorization_unavailable`: that must propagate, never become 403.
    */
   async assertOwnerOrAny(check: OwnershipCheck): Promise<void> {
@@ -66,9 +71,10 @@ export class OwnershipService {
   }
 }
 
+/** Same code as PermissionGuard's 403. The log line (`ownership.denied`) keeps the two apart. */
 const ownershipDenied = (): ApiException =>
   new ApiException(
     HttpStatus.FORBIDDEN,
-    'ownership_denied',
+    'permission_denied',
     'Access to this resource is denied',
   );

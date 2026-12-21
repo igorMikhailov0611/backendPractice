@@ -24,6 +24,13 @@ permission guard, ownership checks, the RBAC tables, the policy snapshot, the bo
 `authorization_unavailable`). The reconciled decisions are in
 [docs/authorization_rbac_feature_implementation_plan.md](../docs/authorization_rbac_feature_implementation_plan.md).
 
+**Exception — user viewing:** for `GET /users/{userId}`, `GET /users/{userId}/photo`, the `display_name` / `photo_key`
+columns and the photo storage boundary, the mentor's [docs/user_viewing_requirements.md](../docs/user_viewing_requirements.md)
+wins over the spec (foreign id without `users@read_any` → 403 `permission_denied`, `userId` = 1–128 `[A-Za-z0-9_-]`
+compared without conversion, absolute `photoUrl` from `PUBLIC_API_BASE_URL`, per-user limits 120 self / 60 foreign,
+key without object → 503). The reconciled decisions are in
+[docs/user_viewing_feature_implementation_plan.md](../docs/user_viewing_feature_implementation_plan.md).
+
 ## Who you are working with
 
 The developer is an experienced **frontend** developer learning backend to become fullstack. This is a

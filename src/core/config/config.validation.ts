@@ -56,6 +56,32 @@ const exactOrigins: Joi.CustomValidator<string> = (value, helpers) => {
   return value;
 };
 
+/**
+ * `PUBLIC_API_BASE_URL` shape. The scheme (http/https, https-only in production) is already checked by
+ * `.uri()` inside `.when('NODE_ENV')`; this validator checks the rest of the value, which is glued in
+ * front of `/users/{id}/photo`, so anything after the host/path would corrupt every photoUrl.
+ *
+ * Contract: return `value` when it is valid, otherwise `helpers.message({ custom: '...' })`.
+ */
+export const apiBaseUrl: Joi.CustomValidator<string> = (value, helpers) => {
+  // Never echo `value` in a message: it may hold credentials, and boot errors end up in CI/container logs.
+  // `new URL` normalizes `https://api.test` to pathname '/', so the trailing slash is checked on the raw string.
+  if (value.endsWith('/')) {
+    return helpers.message({ custom: 'must not end with a slash' });
+  }
+  const parsed = new URL(value);
+  if (parsed.username || parsed.password) {
+    return helpers.message({ custom: 'must not contain credentials' });
+  }
+  if (parsed.search || parsed.hash) {
+    return helpers.message({
+      custom: 'must not contain a query string or a fragment',
+    });
+  }
+  // A path prefix (https://example.com/api, behind a reverse proxy) is allowed.
+  return value;
+};
+
 /** Crypto keys that must all hold different values (mentor 1.1: "общий ключ … запрещён"). */
 export const DISTINCT_SECRET_KEYS = [
   'JWT_ACCESS_SECRET',
@@ -186,6 +212,70 @@ export const configValidationSchema = Joi.object<Config>({
     .required(),
 
   /**
+   * Public API address for absolute links back to this API (user viewing: photoUrl).
+   * No default: a wrong guess would put a broken URL in every profile. Plain http would let
+   * a network attacker see and swap the photo request, so production needs https.
+   */
+  PUBLIC_API_BASE_URL: Joi.string()
+    .required()
+    .when('NODE_ENV', {
+      is: 'production',
+      then: Joi.string().uri({ scheme: ['https'] }),
+      otherwise: Joi.string().uri({ scheme: ['http', 'https'] }),
+    })
+    .custom(apiBaseUrl),
+
+  /** Local photo storage root. Read only when STORAGE_DRIVER=local. */
+  STORAGE_LOCAL_ROOT: Joi.string()
+    .trim()
+    .min(1)
+    .optional()
+    .default('./storage'),
+
+  /**
+   * Photo storage driver. Production must say `s3` EXPLICITLY: no default there, because a default
+   * of `local` would boot an instance that writes photos the other instances can never see.
+   * (A Joi default is not validated against the rules, so the production branch has none.)
+   */
+  STORAGE_DRIVER: Joi.when('NODE_ENV', {
+    is: 'production',
+    then: Joi.string().valid('s3').required(),
+    otherwise: Joi.string().valid('local', 's3').default('local'),
+  }),
+
+  /** S3 bucket naming rules (3–63 chars, lowercase, digits, `.` and `-`, alphanumeric at both ends). */
+  S3_BUCKET: Joi.string()
+    .pattern(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/)
+    .when('STORAGE_DRIVER', {
+      is: 's3',
+      then: Joi.required(),
+      otherwise: Joi.optional(),
+    }),
+  S3_REGION: Joi.string().trim().min(1).optional().default('us-east-1'),
+  S3_ENDPOINT: Joi.string()
+    .uri({ scheme: ['http', 'https'] })
+    .optional(),
+  S3_FORCE_PATH_STYLE: Joi.boolean().optional().default(false),
+  // Pairing (both or neither) is checked by `.and(...)` below.
+  S3_ACCESS_KEY_ID: Joi.string().min(1).optional(),
+  S3_SECRET_ACCESS_KEY: Joi.string().min(1).optional(),
+
+  /**
+   * Per-USER limits on profile + photo reads, per minute (viewing doc 1.6). Two buckets: reading
+   * your own data is cheap and normal, reading other people's is what scraping looks like.
+   */
+  PROFILE_RATE_LIMIT_SELF: Joi.number()
+    .integer()
+    .min(1)
+    .optional()
+    .default(120),
+  PROFILE_RATE_LIMIT_FOREIGN: Joi.number()
+    .integer()
+    .min(1)
+    .optional()
+    .default(60),
+
+  /**
    * RBAC initial load. A malformed id stops the boot (a typo must not silently skip the bootstrap);
    * '' or unset = no bootstrap, the empty policy denies everything until it is set.
    */
@@ -196,4 +286,5 @@ export const configValidationSchema = Joi.object<Config>({
     .default(''),
 })
   .and('SMTP_USER', 'SMTP_PASS')
+  .and('S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY')
   .custom(distinctSecrets);
