@@ -56,6 +56,32 @@ const exactOrigins: Joi.CustomValidator<string> = (value, helpers) => {
   return value;
 };
 
+/**
+ * `PUBLIC_API_BASE_URL` shape. The scheme (http/https, https-only in production) is already checked by
+ * `.uri()` inside `.when('NODE_ENV')`; this validator checks the rest of the value, which is glued in
+ * front of `/users/{id}/photo`, so anything after the host/path would corrupt every photoUrl.
+ *
+ * Contract: return `value` when it is valid, otherwise `helpers.message({ custom: '...' })`.
+ */
+export const apiBaseUrl: Joi.CustomValidator<string> = (value, helpers) => {
+  // Never echo `value` in a message: it may hold credentials, and boot errors end up in CI/container logs.
+  // `new URL` normalizes `https://api.test` to pathname '/', so the trailing slash is checked on the raw string.
+  if (value.endsWith('/')) {
+    return helpers.message({ custom: 'must not end with a slash' });
+  }
+  const parsed = new URL(value);
+  if (parsed.username || parsed.password) {
+    return helpers.message({ custom: 'must not contain credentials' });
+  }
+  if (parsed.search || parsed.hash) {
+    return helpers.message({
+      custom: 'must not contain a query string or a fragment',
+    });
+  }
+  // A path prefix (https://example.com/api, behind a reverse proxy) is allowed.
+  return value;
+};
+
 /** Crypto keys that must all hold different values (mentor 1.1: "общий ключ … запрещён"). */
 export const DISTINCT_SECRET_KEYS = [
   'JWT_ACCESS_SECRET',
@@ -184,6 +210,20 @@ export const configValidationSchema = Joi.object<Config>({
   FRONTEND_BASE_URL: Joi.string()
     .uri({ scheme: ['http', 'https'] })
     .required(),
+
+  /**
+   * Public API address for absolute links back to this API (user viewing: photoUrl).
+   * No default: a wrong guess would put a broken URL in every profile. Plain http would let
+   * a network attacker see and swap the photo request, so production needs https.
+   */
+  PUBLIC_API_BASE_URL: Joi.string()
+    .required()
+    .when('NODE_ENV', {
+      is: 'production',
+      then: Joi.string().uri({ scheme: ['https'] }),
+      otherwise: Joi.string().uri({ scheme: ['http', 'https'] }),
+    })
+    .custom(apiBaseUrl),
 
   /**
    * RBAC initial load. A malformed id stops the boot (a typo must not silently skip the bootstrap);

@@ -26,6 +26,7 @@ const validEnv = {
   SMTP_PORT: '1025',
   SMTP_FROM: 'Backend Practice <no-reply@localhost>',
   FRONTEND_BASE_URL: 'http://localhost:4200',
+  PUBLIC_API_BASE_URL: 'http://localhost:3000',
 };
 
 const validate = (
@@ -208,6 +209,65 @@ describe('configValidationSchema', () => {
     expect(errorPaths({ FRONTEND_BASE_URL: 'javascript:alert(1)' })).toEqual([
       'FRONTEND_BASE_URL',
     ]);
+  });
+
+  describe('PUBLIC_API_BASE_URL (user viewing: absolute photoUrl)', () => {
+    it('is required (no default)', () => {
+      expect(errorPaths({ PUBLIC_API_BASE_URL: undefined })).toEqual([
+        'PUBLIC_API_BASE_URL',
+      ]);
+    });
+
+    it.each([
+      'http://localhost:3000',
+      'https://api.example.test',
+      'https://example.test/api', // path prefix behind a reverse proxy
+    ])('accepts %p outside production', (url) => {
+      expect(errorPaths({ PUBLIC_API_BASE_URL: url })).toBeUndefined();
+    });
+
+    it.each([
+      ['javascript:alert(1)', 'not http(s)'],
+      ['api.example.test', 'no scheme'],
+      ['https://api.example.test/', 'trailing slash → "//users/…"'],
+      ['https://example.test/api/', 'trailing slash after a path'],
+      ['https://api.example.test?v=1', 'query string'],
+      ['https://api.example.test#x', 'fragment'],
+      ['https://user:pass@api.example.test', 'credentials in every response'],
+    ])('rejects %p (%s)', (url) => {
+      expect(errorPaths({ PUBLIC_API_BASE_URL: url })).toEqual([
+        'PUBLIC_API_BASE_URL',
+      ]);
+    });
+
+    it('explains the failure without echoing the value (it may hold credentials)', () => {
+      const message = validate({
+        PUBLIC_API_BASE_URL: 'https://user:s3cret@api.example.test',
+      }).error?.message;
+
+      expect(message).toContain('must not contain credentials');
+      expect(message).not.toContain('s3cret');
+    });
+
+    describe('NODE_ENV=production', () => {
+      it('rejects http', () => {
+        expect(
+          errorPaths({
+            NODE_ENV: 'production',
+            PUBLIC_API_BASE_URL: 'http://api.example.test',
+          }),
+        ).toEqual(['PUBLIC_API_BASE_URL']);
+      });
+
+      it('accepts https', () => {
+        expect(
+          errorPaths({
+            NODE_ENV: 'production',
+            PUBLIC_API_BASE_URL: 'https://api.example.test',
+          }),
+        ).toBeUndefined();
+      });
+    });
   });
 
   describe('RBAC_BOOTSTRAP_ADMIN_USER_ID (rbac doc 1.1)', () => {

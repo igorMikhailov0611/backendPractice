@@ -84,6 +84,13 @@ export interface Config {
   FRONTEND_BASE_URL: string;
 
   /**
+   * Public address of this API, used to build absolute links that point back at it
+   * (user viewing: `photoUrl` = `${PUBLIC_API_BASE_URL}/users/{id}/photo`). No trailing slash;
+   * https is required when NODE_ENV=production.
+   */
+  PUBLIC_API_BASE_URL: string;
+
+  /**
    * RBAC (rbac_requirements.md §1.1): the existing user who gets `admin` from the initial load.
    * Read only by the bootstrap, which runs only while the RBAC tables are empty. '' = skip it.
    */

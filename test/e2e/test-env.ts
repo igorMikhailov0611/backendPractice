@@ -28,6 +28,9 @@ process.env.TRUSTED_ORIGINS = 'https://app.e2e.test';
 
 process.env.API_DOCS_ENABLED = 'false';
 
+// A fixed API address, so e2e tests can assert the exact photoUrl whatever the developer's .env says.
+process.env.PUBLIC_API_BASE_URL = 'https://api.e2e.test';
+
 // No bootstrap at app start, whatever the developer's .env says: tests seed the policy themselves
 // (test/e2e/rbac.ts) or run the bootstrap explicitly (rbac-bootstrap.e2e-spec.ts).
 process.env.RBAC_BOOTSTRAP_ADMIN_USER_ID = '';
