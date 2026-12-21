@@ -74,10 +74,13 @@ const PHOTO_VISIBLE_STATUSES: ReadonlySet<UserStatus> = new Set([
  *
  * A deleting/deleted account may still hold a `photo_key`: the deletion worker needs it to finish
  * idempotently, and may already have removed the object. The key alone is not enough.
+ *
+ * A type guard: after `if (isPhotoVisible(ref))` TypeScript knows `ref.photoKey` is a `string`,
+ * so the photo endpoint passes it to storage without a `!`.
  */
-export function isPhotoVisible(
-  row: Pick<User, 'status' | 'photoKey'>,
-): boolean {
+export function isPhotoVisible<T extends Pick<User, 'status' | 'photoKey'>>(
+  row: T,
+): row is T & { photoKey: string } {
   // Truthy, not `!== null`: an empty key is not a key.
   return Boolean(row.photoKey) && PHOTO_VISIBLE_STATUSES.has(row.status);
 }

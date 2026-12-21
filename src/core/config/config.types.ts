@@ -98,6 +98,13 @@ export interface Config {
   STORAGE_LOCAL_ROOT?: string;
 
   /**
+   * Max `GET /users/{id}` + `GET /users/{id}/photo` requests per minute per AUTHENTICATED USER
+   * (not per IP): for the caller's own id, and for anyone else's (all foreign ids share one bucket).
+   */
+  PROFILE_RATE_LIMIT_SELF?: number;
+  PROFILE_RATE_LIMIT_FOREIGN?: number;
+
+  /**
    * RBAC (rbac_requirements.md §1.1): the existing user who gets `admin` from the initial load.
    * Read only by the bootstrap, which runs only while the RBAC tables are empty. '' = skip it.
    */

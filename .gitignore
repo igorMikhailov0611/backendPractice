@@ -10,8 +10,8 @@ coverage/
 !.env.example
 
 # local file storage (local-storage adapter)
-storage/
-uploads/
+/storage/
+/uploads/
 
 # logs & OS/editor
 *.log

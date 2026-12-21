@@ -1,3 +1,6 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { config } from 'dotenv';
 
 /**
@@ -34,3 +37,8 @@ process.env.PUBLIC_API_BASE_URL = 'https://api.e2e.test';
 // No bootstrap at app start, whatever the developer's .env says: tests seed the policy themselves
 // (test/e2e/rbac.ts) or run the bootstrap explicitly (rbac-bootstrap.e2e-spec.ts).
 process.env.RBAC_BOOTSTRAP_ADMIN_USER_ID = '';
+
+// Photos live in a throwaway directory, never the developer's ./storage. StorageModule resolves the
+// root ONCE at boot, so it must be set here (overrideConfig would be too late). Tests write the
+// files they need with `writePhoto` (users-photo.e2e-spec.ts).
+process.env.STORAGE_LOCAL_ROOT = join(tmpdir(), 'backend-practice-e2e-storage');

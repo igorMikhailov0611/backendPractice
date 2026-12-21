@@ -270,6 +270,31 @@ describe('configValidationSchema', () => {
     });
   });
 
+  describe('PROFILE_RATE_LIMIT_SELF / _FOREIGN (viewing plan "Config")', () => {
+    it('default to 120 and 60 per minute', () => {
+      expect(validate().value).toMatchObject({
+        PROFILE_RATE_LIMIT_SELF: 120,
+        PROFILE_RATE_LIMIT_FOREIGN: 60,
+      });
+    });
+
+    it('convert a string from the environment to a number', () => {
+      expect(
+        (validate({ PROFILE_RATE_LIMIT_FOREIGN: '5' }).value as Config)
+          .PROFILE_RATE_LIMIT_FOREIGN,
+      ).toBe(5);
+    });
+
+    it.each(['PROFILE_RATE_LIMIT_SELF', 'PROFILE_RATE_LIMIT_FOREIGN'])(
+      'rejects 0, a negative and a fraction for %s',
+      (key) => {
+        for (const bad of ['0', '-1', '1.5', 'many']) {
+          expect(errorPaths({ [key]: bad })).toEqual([key]);
+        }
+      },
+    );
+  });
+
   describe('STORAGE_LOCAL_ROOT (viewing plan "Storage boundary")', () => {
     it("defaults to './storage' (git-ignored)", () => {
       expect((validate().value as Config).STORAGE_LOCAL_ROOT).toBe('./storage');

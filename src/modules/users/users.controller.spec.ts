@@ -1,10 +1,16 @@
+import { Readable } from 'node:stream';
+
+import { StreamableFile } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import type { FastifyReply } from 'fastify';
 
 import { ConfigService } from '@/core/config/config.service';
 import { ApiException } from '@/core/http/api-exception';
+import { StorageAdapter } from '@/core/storage/storage.adapter';
 import { OwnershipService } from '@/modules/rbac/ownership.service';
 
 import { User, UserStatus } from './entities/user.entity';
+import { ProfileThrottleGuard } from './guards/profile-throttle.guard';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
 
@@ -64,8 +70,14 @@ describe('UsersController.getById', () => {
           provide: ConfigService,
           useValue: { get: () => 'https://api.example.test' },
         },
+        { provide: StorageAdapter, useValue: { read: jest.fn() } },
       ],
-    }).compile();
+    })
+      // The rate limit is tested on its own (profile-throttle.guard.spec.ts); calling the handler
+      // directly never runs guards, but Nest still instantiates @UseGuards ones at compile time.
+      .overrideGuard(ProfileThrottleGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
     controller = moduleRef.get(UsersController);
   });
 
@@ -133,5 +145,175 @@ describe('UsersController.getById', () => {
       `https://api.example.test/users/${OTHER}/photo`,
     );
     expect(JSON.stringify(profile)).not.toContain('photo.webp');
+  });
+});
+
+/**
+ * `GET /users/{userId}/photo`. Same order as getById up to the lookup, then the 404 rule
+ * (`isPhotoVisible`, before storage) and the storage-result mapping (found → stream, else 503).
+ */
+describe('UsersController.getPhoto', () => {
+  let controller: UsersController;
+  let calls: string[];
+  let headers: Record<string, string>;
+  const users = { findPhotoRefById: jest.fn() };
+  const ownership = { assertOwnerOrAny: jest.fn() };
+  const storage = { read: jest.fn() };
+  const reply = {
+    header: (name: string, value: string) => {
+      headers[name.toLowerCase()] = value;
+      return reply;
+    },
+  } as unknown as FastifyReply;
+
+  const ref = (overrides: Partial<Pick<User, 'status' | 'photoKey'>> = {}) => ({
+    id: OTHER,
+    status: UserStatus.Active,
+    photoKey: `users/${OTHER}/secret-key.webp`,
+    ...overrides,
+  });
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+    calls = [];
+    headers = {};
+    ownership.assertOwnerOrAny.mockImplementation(() => {
+      calls.push('ownership');
+      return Promise.resolve();
+    });
+    users.findPhotoRefById.mockImplementation(() => {
+      calls.push('lookup');
+      return Promise.resolve(ref());
+    });
+    storage.read.mockImplementation(() => {
+      calls.push('storage');
+      return Promise.resolve({
+        status: 'found',
+        stream: Readable.from([Buffer.from('RIFF....WEBP')]),
+        size: 12,
+      });
+    });
+
+    const moduleRef = await Test.createTestingModule({
+      controllers: [UsersController],
+      providers: [
+        { provide: UsersService, useValue: users },
+        { provide: OwnershipService, useValue: ownership },
+        { provide: ConfigService, useValue: { get: () => 'unused' } },
+        { provide: StorageAdapter, useValue: storage },
+      ],
+    })
+      // The rate limit is tested on its own (profile-throttle.guard.spec.ts); calling the handler
+      // directly never runs guards, but Nest still instantiates @UseGuards ones at compile time.
+      .overrideGuard(ProfileThrottleGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
+    controller = moduleRef.get(UsersController);
+  });
+
+  const photo = (userId: string) =>
+    controller.getPhoto({ userId: ME }, { userId }, reply);
+
+  describe('order and 404s (before storage)', () => {
+    it('ownership → lookup → storage, with the op name for the audit line', async () => {
+      await photo(OTHER);
+
+      expect(calls).toEqual(['ownership', 'lookup', 'storage']);
+      expect(ownership.assertOwnerOrAny).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ownerUserId: OTHER,
+          anyAction: 'read_any',
+          op: 'UsersController.getPhoto',
+        }),
+      );
+    });
+
+    it('ownership denied → 403 propagates, no lookup, no storage', async () => {
+      ownership.assertOwnerOrAny.mockRejectedValue(
+        new ApiException(403, 'permission_denied', 'denied'),
+      );
+
+      await expect(failure(photo(OTHER))).resolves.toEqual({
+        status: 403,
+        code: 'permission_denied',
+      });
+      expect(calls).toEqual([]);
+    });
+
+    it('valid format, not a UUID → 404 without a query', async () => {
+      await expect(failure(photo('not_a-uuid'))).resolves.toEqual({
+        status: 404,
+        code: 'not_found',
+      });
+      expect(calls).toEqual(['ownership']);
+    });
+
+    it.each([
+      ['no such user', null],
+      ['no photo key', ref({ photoKey: null })],
+      ['an empty photo key', ref({ photoKey: '' })],
+      ['status deleting', ref({ status: UserStatus.Deleting })],
+      ['status deleted', ref({ status: UserStatus.Deleted })],
+    ])('%s → 404 not_found WITHOUT calling storage', async (_label, row) => {
+      users.findPhotoRefById.mockResolvedValue(row);
+
+      await expect(failure(photo(OTHER))).resolves.toEqual({
+        status: 404,
+        code: 'not_found',
+      });
+      expect(storage.read).not.toHaveBeenCalled();
+    });
+
+    it.each([UserStatus.Pending, UserStatus.Blocked])(
+      'status %s still has a viewable photo → storage is read',
+      async (status) => {
+        users.findPhotoRefById.mockResolvedValue(ref({ status }));
+
+        await photo(OTHER);
+
+        expect(storage.read).toHaveBeenCalledWith(
+          `users/${OTHER}/secret-key.webp`,
+        );
+      },
+    );
+  });
+
+  describe('storage result → response', () => {
+    it('found → StreamableFile of the stored stream, image/webp + length, nosniff, private cache', async () => {
+      const file = await photo(OTHER);
+
+      expect(file).toBeInstanceOf(StreamableFile);
+      expect(file.getHeaders()).toMatchObject({
+        type: 'image/webp',
+        length: 12,
+      });
+      expect(headers).toEqual({
+        'x-content-type-options': 'nosniff',
+        'cache-control': 'private, max-age=300',
+      });
+    });
+
+    it.each(['not_found', 'unavailable'] as const)(
+      '%s → 503 service_unavailable, and NO cache/content headers on the error',
+      async (status) => {
+        storage.read.mockResolvedValue({ status });
+
+        await expect(failure(photo(OTHER))).resolves.toEqual({
+          status: 503,
+          code: 'service_unavailable',
+        });
+        expect(headers['cache-control']).toBeUndefined();
+      },
+    );
+
+    it('the 503 body never carries the storage key', async () => {
+      storage.read.mockResolvedValue({ status: 'not_found' });
+
+      const error: unknown = await photo(OTHER).catch((e: unknown) => e);
+
+      expect(
+        JSON.stringify((error as ApiException).getResponse()),
+      ).not.toContain('secret-key');
+    });
   });
 });

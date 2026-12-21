@@ -236,6 +236,21 @@ export const configValidationSchema = Joi.object<Config>({
     .default('./storage'),
 
   /**
+   * Per-USER limits on profile + photo reads, per minute (viewing doc 1.6). Two buckets: reading
+   * your own data is cheap and normal, reading other people's is what scraping looks like.
+   */
+  PROFILE_RATE_LIMIT_SELF: Joi.number()
+    .integer()
+    .min(1)
+    .optional()
+    .default(120),
+  PROFILE_RATE_LIMIT_FOREIGN: Joi.number()
+    .integer()
+    .min(1)
+    .optional()
+    .default(60),
+
+  /**
    * RBAC initial load. A malformed id stops the boot (a typo must not silently skip the bootstrap);
    * '' or unset = no bootstrap, the empty policy denies everything until it is set.
    */
