@@ -91,6 +91,13 @@ export interface Config {
   PUBLIC_API_BASE_URL: string;
 
   /**
+   * Root directory of the local photo storage (user viewing plan "Storage boundary"). Relative paths
+   * are resolved against the working directory. Local storage is for one instance in development or
+   * test only: StorageModule refuses it when NODE_ENV=production.
+   */
+  STORAGE_LOCAL_ROOT?: string;
+
+  /**
    * RBAC (rbac_requirements.md §1.1): the existing user who gets `admin` from the initial load.
    * Read only by the bootstrap, which runs only while the RBAC tables are empty. '' = skip it.
    */

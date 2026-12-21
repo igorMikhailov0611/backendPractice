@@ -14,6 +14,7 @@ import { AppModule } from './core/app/app.module';
 import { ConfigService } from '@/core/config/config.service';
 import { parseTrustedOrigins } from '@/core/config/config.validation';
 import { setupApiDocs } from '@/core/docs/api-docs';
+import { FASTIFY_MAX_PARAM_LENGTH } from '@/core/http/fastify.constants';
 import { AppLogger } from '@/core/logging/app-logger';
 import { registerRequestContext } from '@/core/logging/request-context';
 
@@ -22,7 +23,7 @@ async function bootstrap() {
 
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter(),
+    new FastifyAdapter({ maxParamLength: FASTIFY_MAX_PARAM_LENGTH }),
     // Config is only available once the app exists. Startup lines are held back until
     // useLogger() below, so they also come out in the configured format.
     { bufferLogs: true },

@@ -270,6 +270,25 @@ describe('configValidationSchema', () => {
     });
   });
 
+  describe('STORAGE_LOCAL_ROOT (viewing plan "Storage boundary")', () => {
+    it("defaults to './storage' (git-ignored)", () => {
+      expect((validate().value as Config).STORAGE_LOCAL_ROOT).toBe('./storage');
+    });
+
+    it('accepts an absolute path', () => {
+      expect(
+        (validate({ STORAGE_LOCAL_ROOT: '/srv/photos' }).value as Config)
+          .STORAGE_LOCAL_ROOT,
+      ).toBe('/srv/photos');
+    });
+
+    it('rejects an empty value (it would silently mean "the working directory")', () => {
+      expect(errorPaths({ STORAGE_LOCAL_ROOT: '  ' })).toEqual([
+        'STORAGE_LOCAL_ROOT',
+      ]);
+    });
+  });
+
   describe('RBAC_BOOTSTRAP_ADMIN_USER_ID (rbac doc 1.1)', () => {
     it("defaults to '' (no bootstrap)", () => {
       expect((validate().value as Config).RBAC_BOOTSTRAP_ADMIN_USER_ID).toBe(

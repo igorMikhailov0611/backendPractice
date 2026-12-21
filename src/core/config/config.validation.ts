@@ -226,6 +226,16 @@ export const configValidationSchema = Joi.object<Config>({
     .custom(apiBaseUrl),
 
   /**
+   * Local photo storage root. The production refusal is not here but in StorageModule: it is about
+   * which storage DRIVER runs, and that choice moves to its own key when the S3 adapter arrives.
+   */
+  STORAGE_LOCAL_ROOT: Joi.string()
+    .trim()
+    .min(1)
+    .optional()
+    .default('./storage'),
+
+  /**
    * RBAC initial load. A malformed id stops the boot (a typo must not silently skip the bootstrap);
    * '' or unset = no bootstrap, the empty policy denies everything until it is set.
    */

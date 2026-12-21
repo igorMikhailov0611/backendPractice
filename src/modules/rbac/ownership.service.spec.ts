@@ -51,17 +51,24 @@ describe('OwnershipService.assertOwnerOrAny', () => {
     expect(rbac.authorize).toHaveBeenCalledWith(ME, 'users', 'read_any');
   });
 
-  it("someone else's, no users@read_any → 403 ownership_denied + audit line", async () => {
+  it("someone else's, no users@read_any → 403 permission_denied + audit line", async () => {
     rbac.authorize.mockResolvedValue({ allowed: false, version: 3 });
 
     const error = await check(OTHER).catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(ApiException);
     expect((error as ApiException).getStatus()).toBe(403);
-    expect((error as ApiException).code).toBe('ownership_denied');
+    expect((error as ApiException).code).toBe('permission_denied');
     expect(logs).toContainEqual(
       expect.stringContaining(`ownership.denied actorUserId=${ME} op=${OP}`),
     );
+  });
+
+  it('compares ids without conversion: the own id in UPPER case is "someone else"', async () => {
+    rbac.authorize.mockResolvedValue({ allowed: false, version: 3 });
+
+    await expect(check(ME.toUpperCase())).rejects.toBeInstanceOf(ApiException);
+    expect(rbac.authorize).toHaveBeenCalledWith(ME, 'users', 'read_any');
   });
 
   it('the response message names neither the target nor the missing pair', async () => {

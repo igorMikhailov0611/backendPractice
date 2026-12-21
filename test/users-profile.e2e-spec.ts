@@ -7,11 +7,11 @@ import { createE2eApp, overrideConfig, resetDatabase } from './e2e/app';
 import { seedRbac } from './e2e/rbac';
 
 /**
- * `GET /users/{userId}` over HTTP against real Postgres (plan Step 12, spec §4, authorization 1.3.4).
+ * `GET /users/{userId}` over HTTP against real Postgres (viewing doc 1.3.1, viewing plan Step 4).
  * Each test: two active users, bootstrap → `admin` (users: all actions, incl. read_any) and a plain
  * `user` (users: read, update, delete — no read_any).
  */
-describe('GET /users/{userId} (e2e, RBAC Step 12)', () => {
+describe('GET /users/{userId} (e2e, viewing Step 4)', () => {
   let app: NestFastifyApplication;
   let db: DataSource;
   let admin: { id: string; token: string };
@@ -101,11 +101,26 @@ describe('GET /users/{userId} (e2e, RBAC Step 12)', () => {
       expect(res.body).not.toContain('argon2');
     });
 
-    it('own id in UPPER case → still "own", 200', async () => {
+    it('own id in UPPER case → "someone else" (compared without conversion) → 403 for a plain user', async () => {
       const res = await get(plain.token, plain.id.toUpperCase());
 
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toMatchObject({ code: 'permission_denied' });
+    });
+
+    it('a target with photo_key → absolute photoUrl from PUBLIC_API_BASE_URL, no key in the body', async () => {
+      await db.query('UPDATE users SET photo_key = $1 WHERE id = $2', [
+        `users/${plain.id}/secret-key.webp`,
+        plain.id,
+      ]);
+
+      const res = await get(plain.token, plain.id);
+
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toMatchObject({ id: plain.id });
+      expect(res.json<{ photoUrl: string }>().photoUrl).toMatch(
+        new RegExp(`^https?://[^/]+.*/users/${plain.id}/photo$`),
+      );
+      expect(res.body).not.toContain('secret-key');
     });
 
     it("admin (users@read_any) → someone else's profile, 200", async () => {
@@ -127,22 +142,31 @@ describe('GET /users/{userId} (e2e, RBAC Step 12)', () => {
     it.each([
       ['an existing user', 'existing'],
       ['a made-up id', 'ghost'],
-      ['a non-uuid', 'bad'],
+      ['a valid-format non-uuid', 'bad'],
     ] as const)(
-      'plain user, %s → 403 ownership_denied (same answer for all)',
+      'plain user, %s → 403 permission_denied (same answer for all)',
       async (_label, target) => {
         const id = {
           existing: admin.id,
           ghost: randomUUID(),
-          bad: 'not-a-uuid',
+          bad: 'not_a-uuid',
         }[target];
 
         const res = await get(plain.token, id);
 
         expect(res.statusCode).toBe(403);
-        expect(res.json()).toMatchObject({ code: 'ownership_denied' });
+        expect(res.json()).toMatchObject({ code: 'permission_denied' });
       },
     );
+
+    it('a user with no roles and a bad-format id → 403, not 400 (guards run before pipes)', async () => {
+      await stripRoles(plain.id);
+
+      const res = await get(plain.token, 'bad.id');
+
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toMatchObject({ code: 'permission_denied' });
+    });
 
     it('a user with no roles and a made-up id → 403 permission_denied, not 404', async () => {
       await stripRoles(plain.id);
@@ -171,11 +195,52 @@ describe('GET /users/{userId} (e2e, RBAC Step 12)', () => {
       expect(res.json()).toMatchObject({ code: 'not_found' });
     });
 
-    it('a non-uuid → 400 bad_request', async () => {
-      const res = await get(admin.token, 'not-a-uuid');
+    it('a valid-format non-uuid → 404 not_found (no 500 from Postgres)', async () => {
+      const res = await get(admin.token, 'not_a-uuid');
 
-      expect(res.statusCode).toBe(400);
-      expect(res.json()).toMatchObject({ code: 'bad_request' });
+      expect(res.statusCode).toBe(404);
+      expect(res.json()).toMatchObject({ code: 'not_found' });
+    });
+
+    it('an UPPERCASE uuid of an existing user → 200 for read_any (Postgres compares uuids by value)', async () => {
+      const res = await get(admin.token, plain.id.toUpperCase());
+
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ id: plain.id });
+    });
+  });
+
+  describe('long ids reach the handler (Fastify maxParamLength > 128)', () => {
+    const LONGEST = 'a'.repeat(128);
+
+    it('a valid 128-char id, admin → 404 from the handler (not the router)', async () => {
+      const res = await get(admin.token, LONGEST);
+
+      expect(res.statusCode).toBe(404);
+      expect(res.json()).toMatchObject({ code: 'not_found' });
+    });
+
+    it('a valid 128-char id, plain user → 403: proves guards and ownership ran', async () => {
+      const res = await get(plain.token, LONGEST);
+
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toMatchObject({ code: 'permission_denied' });
+    });
+  });
+
+  describe('format (400), after users@read, for anyone', () => {
+    it.each([
+      ['a dot', 'bad.id'],
+      ['129 characters', 'a'.repeat(129)],
+      ['a percent-encoded space', 'a%20b'],
+      ['a non-ASCII letter', encodeURIComponent('usér')],
+    ])('%s → 400 bad_request', async (_label, id) => {
+      for (const caller of [plain, admin]) {
+        const res = await get(caller.token, id);
+
+        expect(res.statusCode).toBe(400);
+        expect(res.json()).toMatchObject({ code: 'bad_request' });
+      }
     });
   });
 });

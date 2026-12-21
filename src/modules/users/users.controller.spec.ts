@@ -32,11 +32,15 @@ const failure = async (p: Promise<unknown>) => {
   return { status: e.getStatus(), code: e.code };
 };
 
-/** The ORDER is the contract: ownership (403) → id format (400) → lookup (404) → profile. */
+/**
+ * The ORDER is the contract: ownership (403) → UUID? (404 without a query) → lookup (404) → profile.
+ * The 400 format check is the pipe's job (see user-id-param.dto.spec.ts + the e2e): calling the
+ * handler directly skips pipes, so the handler only ever sees an id that already passed the format.
+ */
 describe('UsersController.getById', () => {
   let controller: UsersController;
   let calls: string[];
-  const users = { findById: jest.fn() };
+  const users = { findProfileById: jest.fn() };
   const ownership = { assertOwnerOrAny: jest.fn() };
 
   beforeEach(async () => {
@@ -46,7 +50,7 @@ describe('UsersController.getById', () => {
       calls.push('ownership');
       return Promise.resolve();
     });
-    users.findById.mockImplementation((id: string) => {
+    users.findProfileById.mockImplementation((id: string) => {
       calls.push('lookup');
       return Promise.resolve(user(id));
     });
@@ -65,7 +69,8 @@ describe('UsersController.getById', () => {
     controller = moduleRef.get(UsersController);
   });
 
-  const get = (id: string) => controller.getById({ userId: ME }, id);
+  const get = (userId: string) =>
+    controller.getById({ userId: ME }, { userId });
 
   it('own id → ownership, then lookup, then the 7-field profile', async () => {
     const profile = await get(ME);
@@ -75,45 +80,58 @@ describe('UsersController.getById', () => {
     expect(JSON.stringify(profile)).not.toContain('argon2');
   });
 
-  it('passes the right pair and a lowercased target to the ownership check', async () => {
+  it('passes the right pair and the target AS SENT (no lowercasing) to the ownership check', async () => {
     await get(OTHER.toUpperCase());
 
     expect(ownership.assertOwnerOrAny).toHaveBeenCalledWith({
       actorUserId: ME,
-      ownerUserId: OTHER,
+      ownerUserId: OTHER.toUpperCase(),
       permission: 'users',
       anyAction: 'read_any',
       op: 'UsersController.getById',
     });
-    expect(users.findById).toHaveBeenCalledWith(OTHER);
   });
 
-  it('ownership denied → 403 propagates, no validation, no lookup', async () => {
+  it('ownership denied → 403 propagates, no lookup', async () => {
     ownership.assertOwnerOrAny.mockRejectedValue(
-      new ApiException(403, 'ownership_denied', 'denied'),
+      new ApiException(403, 'permission_denied', 'denied'),
     );
 
-    await expect(failure(get('not-a-uuid'))).resolves.toEqual({
+    await expect(failure(get('not_a-uuid'))).resolves.toEqual({
       status: 403,
-      code: 'ownership_denied',
+      code: 'permission_denied',
     });
-    expect(users.findById).not.toHaveBeenCalled();
+    expect(users.findProfileById).not.toHaveBeenCalled();
   });
 
-  it('allowed but not a UUID → 400 bad_request, no lookup', async () => {
-    await expect(failure(get('not-a-uuid'))).resolves.toEqual({
-      status: 400,
-      code: 'bad_request',
+  it('allowed, valid format but not a UUID → 404 not_found WITHOUT a query', async () => {
+    await expect(failure(get('not_a-uuid'))).resolves.toEqual({
+      status: 404,
+      code: 'not_found',
     });
     expect(calls).toEqual(['ownership']);
   });
 
-  it('allowed, valid, but no such user → 404 not_found', async () => {
-    users.findById.mockResolvedValue(null);
+  it('allowed, a UUID, but no such user → 404 not_found', async () => {
+    users.findProfileById.mockResolvedValue(null);
 
     await expect(failure(get(OTHER))).resolves.toEqual({
       status: 404,
       code: 'not_found',
     });
+  });
+
+  it('builds photoUrl from PUBLIC_API_BASE_URL when the row has a photo key', async () => {
+    users.findProfileById.mockResolvedValue({
+      ...user(OTHER),
+      photoKey: 'users/x/photo.webp',
+    });
+
+    const profile = await get(OTHER);
+
+    expect(profile.photoUrl).toBe(
+      `https://api.example.test/users/${OTHER}/photo`,
+    );
+    expect(JSON.stringify(profile)).not.toContain('photo.webp');
   });
 });
