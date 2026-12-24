@@ -88,6 +88,7 @@ export const DISTINCT_SECRET_KEYS = [
   'JWT_REFRESH_SECRET',
   'LOGIN_CHALLENGE_HMAC_KEY',
   'AUDIT_EMAIL_HMAC_KEY',
+  'EMAIL_CHANGE_HMAC_KEY',
 ] as const satisfies readonly (keyof Config)[];
 
 /**
@@ -274,6 +275,23 @@ export const configValidationSchema = Joi.object<Config>({
     .min(1)
     .optional()
     .default(60),
+
+  /**
+   * User update (update doc §1.1, §1.6). Same shape as the auth keys above: the HMAC key has
+   * no default (a missing key must stop the boot), the method and the limits have safe defaults.
+   */
+  EMAIL_CHANGE_METHOD: Joi.string()
+    .valid('otp', 'magic_link')
+    .optional()
+    .default('otp'),
+  EMAIL_CHANGE_HMAC_KEY: Joi.string().required().custom(minBytes(32)),
+  PROFILE_WRITE_RATE_LIMIT: Joi.number()
+    .integer()
+    .min(1)
+    .optional()
+    .default(30),
+  EMAIL_CHANGE_RATE_LIMIT: Joi.number().integer().min(1).optional().default(5),
+  JOBS_ENABLED: Joi.boolean().optional().default(true),
 
   /**
    * RBAC initial load. A malformed id stops the boot (a typo must not silently skip the bootstrap);

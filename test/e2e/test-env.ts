@@ -46,3 +46,7 @@ process.env.STORAGE_LOCAL_ROOT = join(tmpdir(), 'backend-practice-e2e-storage');
 // The HTTP e2e tests write photos as files under the root above, so the app must use the local driver
 // whatever the developer's .env says. The S3 driver is tested on its own: storage-s3.e2e-spec.ts.
 process.env.STORAGE_DRIVER = 'local';
+
+// Background workers never run on their own timer in e2e: tests call `worker.tick()` directly,
+// so a job cannot be picked up halfway through an assertion.
+process.env.JOBS_ENABLED = 'false';

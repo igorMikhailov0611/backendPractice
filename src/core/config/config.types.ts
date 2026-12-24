@@ -125,6 +125,20 @@ export interface Config {
   PROFILE_RATE_LIMIT_FOREIGN?: number;
 
   /**
+   * User update (user_update_requirements.md §1.1, §1.6)
+   */
+  /** How the new mailbox is confirmed. The server picks it; the client never sends `method`. */
+  EMAIL_CHANGE_METHOD?: 'otp' | 'magic_link';
+  /** HMAC key for email-change OTP / magic-link secrets (>= 32 bytes, differs from every other crypto key) */
+  EMAIL_CHANGE_HMAC_KEY: string;
+  /** Max PATCH /users/{id} + PUT/DELETE photo requests per hour per AUTHENTICATED USER */
+  PROFILE_WRITE_RATE_LIMIT?: number;
+  /** Max email-change messages (initiate + resend) per hour per AUTHENTICATED USER */
+  EMAIL_CHANGE_RATE_LIMIT?: number;
+  /** Run the in-process background workers (storage cleanup, orphan reconciler). false in e2e. */
+  JOBS_ENABLED?: boolean;
+
+  /**
    * RBAC (rbac_requirements.md §1.1): the existing user who gets `admin` from the initial load.
    * Read only by the bootstrap, which runs only while the RBAC tables are empty. '' = skip it.
    */
