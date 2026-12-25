@@ -6,6 +6,8 @@ import { HttpException, HttpStatus } from '@nestjs/common';
  */
 export const ERROR_CODES = [
   'bad_request',
+  // Listing doc 1.3.2: a damaged, expired, foreign or mismatched `GET /admin/users` cursor. One code, no detail.
+  'invalid_cursor',
   'invalid_session',
   'invalid_credentials',
   'permission_denied',

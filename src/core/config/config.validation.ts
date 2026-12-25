@@ -82,6 +82,63 @@ export const apiBaseUrl: Joi.CustomValidator<string> = (value, helpers) => {
   return value;
 };
 
+/** `kid` = short, non-secret label written into every cursor payload (listing doc "Cursor integrity"). */
+export const CURSOR_KID_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
+
+/** Canonical padded base64 only: `Buffer.from(…, 'base64')` silently skips bad characters, so it can't be trusted alone. */
+const BASE64_PATTERN =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+export type CursorKeyRing = ReadonlyMap<string, Buffer>;
+
+/**
+ * `USER_LIST_CURSOR_HMAC_KEYS` = `kid:base64,kid:base64` → kid → raw key bytes. Shared by the validator
+ * below and by `UserListCursor` (step C3), so boot and runtime read the ring the same way.
+ *
+ * Throws on the first bad entry. The message names the entry's position or `kid`, never a key value,
+ * because boot errors end up in CI and container logs.
+ */
+export const parseCursorKeyRing = (raw: string): CursorKeyRing => {
+  const ring = new Map<string, Buffer>();
+  const entries = raw.split(',').map((entry) => entry.trim());
+  entries.forEach((entry, index) => {
+    const separator = entry.indexOf(':');
+    const kid = separator === -1 ? '' : entry.slice(0, separator);
+    const encoded = separator === -1 ? '' : entry.slice(separator + 1);
+    if (!CURSOR_KID_PATTERN.test(kid) || !BASE64_PATTERN.test(encoded)) {
+      throw new Error(
+        `entry #${index + 1} must look like kid:base64 (kid = 1-32 of [A-Za-z0-9_-])`,
+      );
+    }
+    if (ring.has(kid)) {
+      throw new Error(`kid "${kid}" appears more than once`);
+    }
+    const key = Buffer.from(encoded, 'base64');
+    if (key.length < 32) {
+      throw new Error(
+        `key "${kid}" must decode to at least 32 bytes (got ${key.length})`,
+      );
+    }
+    for (const [otherKid, otherKey] of ring) {
+      if (otherKey.equals(key)) {
+        throw new Error(`key "${kid}" must differ from key "${otherKid}"`);
+      }
+    }
+    ring.set(kid, key);
+  });
+  return ring;
+};
+
+/** Joi wrapper around `parseCursorKeyRing`: turns its throw into a readable boot error. */
+const cursorKeyRing: Joi.CustomValidator<string> = (value, helpers) => {
+  try {
+    parseCursorKeyRing(value);
+  } catch (error) {
+    return helpers.message({ custom: (error as Error).message });
+  }
+  return value;
+};
+
 /** Crypto keys that must all hold different values (mentor 1.1: "общий ключ … запрещён"). */
 export const DISTINCT_SECRET_KEYS = [
   'JWT_ACCESS_SECRET',
@@ -103,14 +160,46 @@ export const distinctSecrets: Joi.CustomValidator<Config> = (
   value,
   helpers,
 ) => {
+  // Compared as bytes (hex): the string secrets are used as UTF-8, the cursor keys as decoded base64.
   const seen = new Map<string, string>();
-  for (const key of DISTINCT_SECRET_KEYS) {
-    if (seen.has(value[key])) {
-      return helpers.message({
-        custom: `${key} must differ from ${seen.get(value[key])}`,
-      });
+  const clash = (bytes: Buffer, name: string) => {
+    const hex = bytes.toString('hex');
+    const other = seen.get(hex);
+    if (other !== undefined) {
+      return helpers.message({ custom: `${name} must differ from ${other}` });
     }
-    seen.set(value[key], key);
+    seen.set(hex, name);
+    return undefined;
+  };
+
+  for (const key of DISTINCT_SECRET_KEYS) {
+    const error = clash(Buffer.from(String(value[key]), 'utf8'), key);
+    if (error) return error;
+  }
+
+  // Listing plan "Config": every cursor key differs from every other crypto key. Both the decoded
+  // bytes and the base64 text itself count, so pasting one string into two variables is caught.
+  let ring: CursorKeyRing;
+  try {
+    ring = parseCursorKeyRing(String(value.USER_LIST_CURSOR_HMAC_KEYS));
+  } catch {
+    // Already reported by the per-key `cursorKeyRing` rule; nothing more to compare.
+    return value;
+  }
+  for (const entry of value.USER_LIST_CURSOR_HMAC_KEYS.split(',')) {
+    const [kid, encoded] = entry.trim().split(':');
+    const name = `USER_LIST_CURSOR_HMAC_KEYS[${kid}]`;
+    const error =
+      clash(ring.get(kid)!, name) ?? clash(Buffer.from(encoded, 'utf8'), name);
+    if (error) return error;
+  }
+
+  // Listing plan "Config": the active kid must exist in the ring, or the first page couldn't be signed.
+  if (!ring.has(value.USER_LIST_CURSOR_ACTIVE_KEY_ID)) {
+    return helpers.message({
+      custom:
+        'USER_LIST_CURSOR_ACTIVE_KEY_ID must name a kid from USER_LIST_CURSOR_HMAC_KEYS',
+    });
   }
 
   return value;
@@ -318,6 +407,26 @@ export const configValidationSchema = Joi.object<Config>({
     .min(1)
     .optional()
     .default(60),
+
+  /**
+   * User listing (listing doc 1.1, plan "Config"). Both cursor keys have no default: a missing ring
+   * must stop the boot. "Active kid is in the ring" and "differs from other keys" need the whole
+   * config, so they're checked in `distinctSecrets` below.
+   */
+  USER_LIST_CURSOR_ACTIVE_KEY_ID: Joi.string()
+    .required()
+    .pattern(CURSOR_KID_PATTERN),
+  USER_LIST_CURSOR_HMAC_KEYS: Joi.string().required().custom(cursorKeyRing),
+  USER_LIST_RATE_LIMIT_USER: Joi.number()
+    .integer()
+    .min(1)
+    .optional()
+    .default(60),
+  USER_LIST_RATE_LIMIT_IP: Joi.number()
+    .integer()
+    .min(1)
+    .optional()
+    .default(120),
 
   /**
    * RBAC initial load. A malformed id stops the boot (a typo must not silently skip the bootstrap);

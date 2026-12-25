@@ -1,6 +1,10 @@
 import { QueryFailedError } from 'typeorm';
 
-import { isDatabaseUnavailable, isUniqueViolation } from './postgres-errors';
+import {
+  isDatabaseUnavailable,
+  isQueryCanceled,
+  isUniqueViolation,
+} from './postgres-errors';
 
 /** What TypeORM throws when Postgres rejects a query: the pg error is kept as `driverError`. */
 const queryFailed = (driverError: Record<string, unknown>) =>
@@ -95,4 +99,26 @@ describe('isDatabaseUnavailable', () => {
       expect(isDatabaseUnavailable(value)).toBe(false);
     },
   );
+});
+
+describe('isQueryCanceled', () => {
+  it('is true for a QueryFailedError with 57014 (statement_timeout)', () => {
+    expect(isQueryCanceled(queryFailed({ code: '57014' }))).toBe(true);
+  });
+
+  it.each([
+    ['another SQLSTATE', queryFailed({ code: '57P01' })],
+    ['no driverError code', queryFailed({})],
+    [
+      'a bare error with the code on itself',
+      Object.assign(new Error('x'), { code: '57014' }),
+    ],
+    ['not an Error', { driverError: { code: '57014' } }],
+  ])('is false for %s', (_label, value) => {
+    expect(isQueryCanceled(value)).toBe(false);
+  });
+
+  it('a timeout is not "database unavailable" (it is a slow query, handled by the caller)', () => {
+    expect(isDatabaseUnavailable(queryFailed({ code: '57014' }))).toBe(false);
+  });
 });

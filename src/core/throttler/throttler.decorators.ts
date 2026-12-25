@@ -39,3 +39,15 @@ export const DELETION_STATUS_THROTTLE_KEY = 'throttle:deletion_status';
  */
 export const DeletionStatusThrottle = () =>
   SetMetadata(DELETION_STATUS_THROTTLE_KEY, true);
+
+/** Name of the throttler that limits `GET /admin/users` per IP. */
+export const USER_LIST_THROTTLER = 'user_list';
+
+export const USER_LIST_THROTTLE_KEY = 'throttle:user_list';
+
+/**
+ * Opts a route into the `user_list` throttler: USER_LIST_RATE_LIMIT_IP requests per minute per IP
+ * (listing doc 1.6). The per-actor limit is a separate route guard (`@UserThrottle(USER_LIST_BUCKET)`);
+ * whichever is exceeded first answers 429.
+ */
+export const UserListThrottle = () => SetMetadata(USER_LIST_THROTTLE_KEY, true);
