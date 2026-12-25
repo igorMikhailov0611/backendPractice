@@ -48,7 +48,6 @@ import {
 import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 import { ACCESS_TOKEN_COOKIE } from '@/modules/auth/token.constants';
 import type { AuthenticatedUser } from '@/modules/auth/types/authenticated-user';
-import { ChallengeMethod } from '@/modules/auth/entities/registration-challenge.entity';
 import { RequirePermission } from '@/modules/rbac/decorators/require-permission.decorator';
 import { OwnershipService } from '@/modules/rbac/ownership.service';
 
@@ -70,10 +69,8 @@ import {
   UpdateUserDto,
 } from './dto/update-user.dto';
 import { UserIdParamDto } from './dto/user-id-param.dto';
-import {
-  EmailChangeService,
-  type SubmittedSecret,
-} from './email-change.service';
+import { toSubmittedSecret } from './challenges/submitted-secret';
+import { EmailChangeService } from './email-change.service';
 import {
   EMAIL_CHANGE_BUCKET,
   PROFILE_READ_BUCKET,
@@ -749,23 +746,6 @@ function ApiWriteTooManyRequests() {
       'rate_limit_exceeded: too many profile changes (PATCH + photo uploads/removals) by this ' +
       'user in the last hour; see Retry-After',
   });
-}
-
-/** The DTO guarantees exactly one variant; the token's shape is validated (`uuid.43 chars`). */
-function toSubmittedSecret(dto: ConfirmEmailChangeDto): SubmittedSecret {
-  if (dto.token !== undefined) {
-    const [challengeId, secret] = dto.token.split('.');
-    return {
-      challengeId: challengeId.toLowerCase(),
-      method: ChallengeMethod.MagicLink,
-      secret,
-    };
-  }
-  return {
-    challengeId: dto.challengeId!.toLowerCase(),
-    method: ChallengeMethod.Otp,
-    secret: dto.code!,
-  };
 }
 
 /** The error answers the three email-change routes share. */

@@ -5,6 +5,7 @@ import {
   TypeOrmHealthIndicator,
 } from '@nestjs/terminus';
 
+import { DeletionHealthIndicator } from './indicators/deletion.health';
 import { RbacHealthIndicator } from './indicators/rbac.health';
 
 /** A DB that doesn't answer a `SELECT 1` within this time counts as down for readiness. */
@@ -16,6 +17,7 @@ export class HealthService {
     private readonly healthCheckService: HealthCheckService,
     private readonly db: TypeOrmHealthIndicator,
     private readonly rbac: RbacHealthIndicator,
+    private readonly deletion: DeletionHealthIndicator,
   ) {}
 
   getEmptyResponse(): HealthCheckResult {
@@ -39,6 +41,7 @@ export class HealthService {
       () => this.db.pingCheck('database', { timeout: DB_PING_TIMEOUT_MS }),
       () => this.rbac.routeDeclarations('route_declarations'),
       () => this.rbac.snapshot('rbac_snapshot'),
+      () => this.deletion.erasers('deletion_erasers'),
     ]);
   }
 }

@@ -26,3 +26,16 @@ export const AUTH_THROTTLE_KEY = 'throttle:auth';
  * Configurable, not a static 30, because every e2e request comes from 127.0.0.1.
  */
 export const AuthThrottle = () => SetMetadata(AUTH_THROTTLE_KEY, true);
+
+/** Name of the throttler that limits `GET /users/{id}/deletion-status`. */
+export const DELETION_STATUS_THROTTLER = 'deletion_status';
+
+export const DELETION_STATUS_THROTTLE_KEY = 'throttle:deletion_status';
+
+/**
+ * Opts a route into the `deletion_status` throttler: DELETION_STATUS_RATE_LIMIT requests per minute
+ * per IP (deletion doc 1.6). Per IP, not per user: the receipt branch has no session, and guessing
+ * receipts is exactly what the limit is there to slow down.
+ */
+export const DeletionStatusThrottle = () =>
+  SetMetadata(DELETION_STATUS_THROTTLE_KEY, true);

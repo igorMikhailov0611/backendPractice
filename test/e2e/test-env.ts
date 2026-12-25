@@ -28,6 +28,8 @@ process.env.AUTH_RATE_LIMIT = '1000';
 // Per-user write budgets (hourly): lowered only by users-rate-limit.e2e-spec.ts, via overrideConfig.
 process.env.PROFILE_WRITE_RATE_LIMIT = '1000';
 process.env.EMAIL_CHANGE_RATE_LIMIT = '1000';
+process.env.DELETION_CHALLENGE_RATE_LIMIT = '1000';
+process.env.DELETION_STATUS_RATE_LIMIT = '1000';
 
 // A fixed allowlist, independent of the developer's .env, for the CSRF tests.
 process.env.TRUSTED_ORIGINS = 'https://app.e2e.test';

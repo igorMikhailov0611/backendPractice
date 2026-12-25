@@ -14,7 +14,7 @@ import {
  *               rather than listing the bad ones, so a status added later is denied by default.
  * - `blocked`:  disabled by an admin.
  * - `deleting`: account deletion in progress.
- * - `deleted`:  soft-deleted; the row stays so the email stays reserved.
+ * - `deleted`:  anonymized: tombstone email, no hash/name/photo. The row stays for referential integrity.
  * Added by migration AddUserStatuses (Postgres enum values can only be appended, not removed).
  */
 export enum UserStatus {
@@ -24,6 +24,14 @@ export enum UserStatus {
   Deleting = 'deleting',
   Deleted = 'deleted',
 }
+
+/**
+ * `deleting` or `deleted`: the account is (being) erased. Used to keep such a user's id and email
+ * hash out of the login audit (deletion doc 1.5, applied to login), and to refuse giving them roles.
+ */
+export const isUnderDeletion = (
+  status: UserStatus | null | undefined,
+): boolean => status === UserStatus.Deleting || status === UserStatus.Deleted;
 
 @Entity({ name: 'users' })
 // Safety net in the database: the DTO normalizes emails, but if any code path ever forgets,
@@ -38,6 +46,12 @@ export enum UserStatus {
   'CHK_users_display_name',
   String.raw`"display_name" IS NULL OR (char_length("display_name") BETWEEN 1 AND 80 AND "display_name" IS NFC NORMALIZED AND "display_name" !~ '[\x00-\x1F\x7F-\x9F]')`,
 )
+// Deletion doc 1.3.6: `password_hash` may be null ONLY on an anonymized row, and an anonymized row
+// carries no name and no photo. Every other status keeps a real hash.
+@Check(
+  'CHK_users_password_hash',
+  `"password_hash" IS NOT NULL OR ("status" = 'deleted' AND "display_name" IS NULL AND "photo_key" IS NULL)`,
+)
 export class User {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -45,9 +59,12 @@ export class User {
   @Column({ type: 'varchar', length: 255, unique: true })
   email: string;
 
-  /** Argon2id hash string: algorithm, parameters, salt and hash in one value. Never the raw password. */
-  @Column({ name: 'password_hash', type: 'text' })
-  passwordHash: string;
+  /**
+   * Argon2id hash string: algorithm, parameters, salt and hash in one value. Never the raw password.
+   * `null` only after the final anonymization (`deleted`, CHK_users_password_hash).
+   */
+  @Column({ name: 'password_hash', type: 'text', nullable: true })
+  passwordHash: string | null;
 
   @Column({
     type: 'enum',

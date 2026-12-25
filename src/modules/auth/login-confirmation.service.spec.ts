@@ -1,4 +1,4 @@
-import { HttpStatus } from '@nestjs/common';
+import { HttpStatus, Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
@@ -211,6 +211,56 @@ describe('LoginConfirmationService', () => {
       expect(await status(otp(CODE))).toBe(HttpStatus.SERVICE_UNAVAILABLE);
       expect(row?.consumedAt).toBeNull();
       expect(challenges.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('audit log: userId dropped under deletion (deletion doc 1.5)', () => {
+    let lines: string[];
+    beforeEach(() => {
+      lines = [];
+      jest
+        .spyOn(Logger.prototype, 'log')
+        .mockImplementation((m: unknown) => void lines.push(String(m)));
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it.each([UserStatus.Deleting, UserStatus.Deleted])(
+      'an attempt the deletion consumed, confirmed by a %s user → no userId',
+      async (deletionStatus) => {
+        userStatus = deletionStatus;
+        row = makeRow(ChallengeMethod.Otp, {
+          consumedAt: new Date(),
+          consumedReason: LoginChallengeConsumedReason.UserInactive,
+        });
+
+        expect(await status(otp(CODE))).toBe(HttpStatus.BAD_REQUEST);
+
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain(`attemptId=${ATTEMPT_ID} method=otp`);
+        expect(lines[0]).not.toContain('userId');
+      },
+    );
+
+    it('a live attempt for a deleting user → user_inactive, still no userId', async () => {
+      userStatus = UserStatus.Deleting;
+
+      expect(await status(otp(CODE))).toBe(HttpStatus.UNAUTHORIZED);
+
+      expect(lines).toEqual([
+        `login_challenge.user_inactive attemptId=${ATTEMPT_ID} method=otp`,
+      ]);
+    });
+
+    it('a blocked user keeps the userId; an unknown owner stays userId=-', async () => {
+      userStatus = UserStatus.Blocked;
+      await status(otp(CODE));
+      row = null;
+      await status(otp(CODE));
+
+      expect(lines).toEqual([
+        `login_challenge.user_inactive attemptId=${ATTEMPT_ID} userId=${USER_ID} method=otp`,
+        `login_challenge.not_found attemptId=${ATTEMPT_ID} userId=- method=otp`,
+      ]);
     });
   });
 

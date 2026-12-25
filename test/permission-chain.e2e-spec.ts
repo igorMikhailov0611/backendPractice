@@ -7,7 +7,7 @@ import { DataSource } from 'typeorm';
 import { PolicyLoader } from '@/modules/rbac/policy-loader.service';
 import { RequirePermission } from '@/modules/rbac/decorators/require-permission.decorator';
 import { UserStatus } from '@/modules/users/entities/user.entity';
-import { UsersService } from '@/modules/users/users.service';
+import { UserStatusReader } from '@/modules/auth/access/user-status-reader';
 
 import { createE2eApp, overrideConfig, resetDatabase } from './e2e/app';
 import { grantPermission } from './e2e/rbac';
@@ -156,7 +156,7 @@ describe('Guard chain: access → CSRF → RBAC (e2e, RBAC Step 4)', () => {
 
   it('users DB unreachable during the access check → 503 authorization_unavailable (not 401)', async () => {
     const { accessToken } = await loggedInUser();
-    jest.spyOn(app.get(UsersService), 'findStatusById').mockRejectedValue(
+    jest.spyOn(app.get(UserStatusReader), 'findStatusById').mockRejectedValue(
       Object.assign(new Error('connect ECONNREFUSED'), {
         code: 'ECONNREFUSED',
       }),

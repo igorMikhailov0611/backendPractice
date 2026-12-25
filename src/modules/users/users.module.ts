@@ -3,12 +3,31 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { JobsModule } from '@/core/jobs/jobs.module';
 import { StorageModule } from '@/core/storage/storage.module';
+import { AccessModule } from '@/modules/auth/access/access.module';
 import { LoginChallenge } from '@/modules/auth/entities/login-challenge.entity';
+import { LoginFailure } from '@/modules/auth/entities/login-failure.entity';
+import { RegistrationChallenge } from '@/modules/auth/entities/registration-challenge.entity';
 import { MailModule } from '@/modules/mail/mail.module';
+import { UserRole } from '@/modules/rbac/entities/user-role.entity';
 import { RbacModule } from '@/modules/rbac/rbac.module';
 
+import { DeletionHasher } from './challenges/deletion-hasher.service';
 import { EmailChangeHasher } from './challenges/email-change-hasher.service';
+import { DeletionChallengeService } from './deletion/deletion-challenge.service';
+import { DeletionFinalizer } from './deletion/deletion-finalizer';
+import { DeletionController } from './deletion/deletion.controller';
+import { DeletionWorker } from './deletion/deletion.worker';
+import { DeletionService } from './deletion/deletion.service';
+import { EraserRegistry } from './deletion/eraser-registry';
+import { LoginFailuresEraser } from './deletion/login-failures.eraser';
+import { ProfilePhotoEraser } from './deletion/profile-photo.eraser';
+import {
+  USER_DATA_ERASERS,
+  type UserDataEraser,
+} from './deletion/user-data-eraser';
 import { EmailChangeService } from './email-change.service';
+import { DeletionChallenge } from './entities/deletion-challenge.entity';
+import { DeletionJob } from './entities/deletion-job.entity';
 import { EmailChangeChallenge } from './entities/email-change-challenge.entity';
 import { StorageCleanupJob } from './entities/storage-cleanup-job.entity';
 import { User } from './entities/user.entity';
@@ -33,6 +52,14 @@ import { UsersService } from './users.service';
       EmailChangeChallenge,
       LoginChallenge,
       StorageCleanupJob,
+      DeletionChallenge,
+      DeletionJob,
+      // Deletion acceptance consumes registration challenges and drops `user_roles` in its own
+      // transaction. Entities only: no import of AuthModule (cycle) or of RBAC internals.
+      RegistrationChallenge,
+      UserRole,
+      // LoginFailuresEraser deletes the account's failed-login rows (deletion doc 1.6). Entity only.
+      LoginFailure,
     ]),
     RbacModule,
     StorageModule,
@@ -40,8 +67,10 @@ import { UsersService } from './users.service';
     MailModule,
     // JobsModule: the cleanup worker and the orphan reconciler schedule themselves (JOBS_ENABLED).
     JobsModule,
+    // AccessModule: deletion-confirm runs the protected chain inside its handler (receipt route).
+    AccessModule,
   ],
-  controllers: [UsersController],
+  controllers: [UsersController, DeletionController],
   providers: [
     UsersService,
     UserUpdateService,
@@ -50,7 +79,23 @@ import { UsersService } from './users.service';
     UserPhotoService,
     StorageCleanupWorker,
     OrphanUploadReconciler,
+    DeletionHasher,
+    DeletionChallengeService,
+    DeletionService,
+    DeletionFinalizer,
+    DeletionWorker,
+    ProfilePhotoEraser,
+    LoginFailuresEraser,
+    // The ordered eraser list (deletion doc 1.3.5). Nest has no multi-providers, so a factory builds
+    // it; a module that stores user data adds its eraser here before it accepts such data.
+    {
+      provide: USER_DATA_ERASERS,
+      useFactory: (...erasers: UserDataEraser[]) => erasers,
+      inject: [ProfilePhotoEraser, LoginFailuresEraser],
+    },
+    EraserRegistry,
   ],
-  exports: [UsersService],
+  // EraserRegistry: readiness (HealthModule) checks that every required eraser is registered.
+  exports: [UsersService, EraserRegistry],
 })
 export class UsersModule {}

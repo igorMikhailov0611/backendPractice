@@ -97,3 +97,20 @@ export function emailChangeTokenFrom(text: string): string {
   if (!token) throw new Error(`No email-change token in email:\n${text}`);
   return token;
 }
+
+/** "Your account deletion code: 123456" (MailService.sendDeletionOtp). */
+export function deletionOtpFrom(text: string): string {
+  const code = /account deletion code: (\d{6})/.exec(text)?.[1];
+  if (!code) throw new Error(`No deletion code in email:\n${text}`);
+  return code;
+}
+
+/** "…/account/delete/confirm#token=<uuid>.<43 chars>" (MailService.sendDeletionMagicLink). */
+export function deletionTokenFrom(text: string): string {
+  const token =
+    /account\/delete\/confirm#token=([0-9a-f-]{36}\.[A-Za-z0-9_-]{43})/.exec(
+      text,
+    )?.[1];
+  if (!token) throw new Error(`No deletion token in email:\n${text}`);
+  return token;
+}

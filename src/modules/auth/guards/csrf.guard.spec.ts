@@ -4,6 +4,7 @@ import type { FastifyRequest } from 'fastify';
 import { ConfigService } from '@/core/config/config.service';
 import { ApiException } from '@/core/http/api-exception';
 
+import { ProtectedChain } from '../access/protected-chain.service';
 import { CsrfGuard } from './csrf.guard';
 
 const TRUSTED = 'https://app.example.com';
@@ -41,7 +42,15 @@ describe('CsrfGuard', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     config.get.mockReturnValue(`${TRUSTED}, http://localhost:4200`);
-    guard = new CsrfGuard(config as unknown as ConfigService);
+    // The guard delegates to the real chain; the CSRF step needs nothing but the config.
+    guard = new CsrfGuard(
+      new ProtectedChain(
+        null as never,
+        null as never,
+        null as never,
+        config as unknown as ConfigService,
+      ),
+    );
     warnings = [];
     jest
       .spyOn(Logger.prototype, 'warn')

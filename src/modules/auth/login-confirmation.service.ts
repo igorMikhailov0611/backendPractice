@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { Transactional } from 'typeorm-transactional';
 
 import { ApiException } from '@/core/http/api-exception';
+import type { UserStatus } from '@/modules/users/entities/user.entity';
 import { UsersService } from '@/modules/users/users.service';
 
 import { ChallengeSecrets } from './challenge-secrets.service';
@@ -18,6 +19,7 @@ import {
   LoginConfirmationOutcome,
 } from './login-confirmation-decision';
 import { invalidCredentials } from './login.service';
+import { userIdField } from './log-user-id';
 import { MAX_OTP_ATTEMPTS } from './registration.constants';
 import { TokenPair, TokenService } from './token.service';
 
@@ -45,7 +47,12 @@ interface SubmittedSecret {
 }
 
 type ConfirmOutcome =
-  | { kind: Exclude<LoginConfirmationOutcome, 'match'>; userId?: string }
+  | {
+      kind: Exclude<LoginConfirmationOutcome, 'match'>;
+      userId?: string;
+      /** Read under the lock; only for the audit line (deletion doc 1.5). */
+      userStatus?: UserStatus | null;
+    }
   | { kind: 'match'; userId: string; tokens: TokenPair };
 
 /**
@@ -72,7 +79,16 @@ export class LoginConfirmationService {
   async confirm(dto: ConfirmLoginDto): Promise<TokenPair> {
     const submitted = toSubmittedSecret(dto);
     const outcome = await this.confirmLocked(submitted);
-    const ids = `attemptId=${submitted.attemptId} userId=${outcome.userId ?? '-'} method=${submitted.method}`;
+    // A `deleting`/`deleted` user's id is dropped (deletion doc 1.5): e.g. an attempt the deletion
+    // consumed, confirmed afterwards. Unknown owner → `userId=-`, as before.
+    const who =
+      outcome.userId === undefined
+        ? 'userId=- '
+        : userIdField(
+            outcome.userId,
+            outcome.kind === 'match' ? null : outcome.userStatus,
+          );
+    const ids = `attemptId=${submitted.attemptId} ${who}method=${submitted.method}`;
 
     switch (outcome.kind) {
       case 'match':
@@ -160,7 +176,11 @@ export class LoginConfirmationService {
       return { kind, userId, tokens };
     }
 
-    return { kind: kind === 'match' ? 'not_found' : kind, userId };
+    return {
+      kind: kind === 'match' ? 'not_found' : kind,
+      userId,
+      userStatus: user?.status ?? null,
+    };
   }
 
   /** `consumed_at` and `consumed_reason` are always set together (CHK_login_challenges_consumed_pair). */

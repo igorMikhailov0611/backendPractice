@@ -9,7 +9,11 @@ import { ConfigService } from '@/core/config/config.service';
 import { ApiException } from '@/core/http/api-exception';
 import { MailDeliveryError } from '@/modules/mail/mail-delivery.error';
 import { MailService } from '@/modules/mail/mail.service';
-import { User, UserStatus } from '@/modules/users/entities/user.entity';
+import {
+  isUnderDeletion,
+  User,
+  UserStatus,
+} from '@/modules/users/entities/user.entity';
 import { UsersService } from '@/modules/users/users.service';
 
 import { ChallengeSecrets } from './challenge-secrets.service';
@@ -22,6 +26,7 @@ import {
 import { ChallengeMethod } from './entities/registration-challenge.entity';
 import { decideNewAttempt } from './login-attempt-decision';
 import { LoginFailures } from './login-failures.service';
+import { userIdField } from './log-user-id';
 import { PasswordHasher } from './password-hasher.service';
 import {
   CHALLENGE_TTL_SECONDS,
@@ -55,8 +60,9 @@ export type CredentialCheck =
   | { ok: false; reason: 'wrong_password' | 'user_inactive'; user: User };
 
 /** Result of the locked transaction. Thrown as HTTP errors only after commit. */
-type NewAttemptOutcome =
-  | { kind: 'user_inactive' }
+type AttemptOutcome =
+  // `status` is the one read under the lock (null: the row is gone), for the audit line only.
+  | { kind: 'user_inactive'; status: UserStatus | null }
   | { kind: 'cooldown'; retryAfterSeconds: number }
   | { kind: 'created'; challenge: LoginChallenge; secret: string };
 
@@ -103,9 +109,11 @@ export class LoginService implements OnModuleInit {
   async login(dto: LoginDto, ip: string): Promise<LoginResult> {
     if (await this.failures.isBlocked(dto.email, ip)) {
       // The user may not exist, so the irreversible email id, never the email (mentor 1.5).
-      this.logger.warn(
-        `login.rate_limited limiter=email_ip emailHash=${this.failures.emailHash(dto.email)}`,
-      );
+      // Not even that for an account under deletion (deletion doc 1.5), like `login.failed`.
+      const hash = (await this.hidesEmailHash(dto.email))
+        ? ''
+        : ` emailHash=${this.failures.emailHash(dto.email)}`;
+      this.logger.warn(`login.rate_limited limiter=email_ip${hash}`);
       throw new ApiException(
         HttpStatus.TOO_MANY_REQUESTS,
         'rate_limit_exceeded',
@@ -136,6 +144,8 @@ export class LoginService implements OnModuleInit {
   /**
    * One `login.failed` audit line per failed password step (mentor 1.5, plan A8).
    * Allowed: event, reason, userId, emailHash, status. NEVER the email, the password or its hash.
+   * For a `deleting`/`deleted` account only event, reason and status (deletion doc 1.5): its id
+   * and its email hash would link the line to the person being erased.
    * The request id is appended by AppLogger.
    */
   private logFailedLogin(
@@ -149,12 +159,26 @@ export class LoginService implements OnModuleInit {
         )}`,
       );
     } else {
+      // Under deletion: no userId, no emailHash (deletion doc 1.5); `status=` still says why.
+      const who = isUnderDeletion(check.user.status)
+        ? ''
+        : `userId=${check.user.id} emailHash=${this.failures.emailHash(email)} `;
       this.logger.warn(
-        `login.failed reason=${check.reason} userId=${check.user.id} emailHash=${this.failures.emailHash(
-          email,
-        )} status=${check.user.status}`,
+        `login.failed reason=${check.reason} ${who}status=${check.user.status}`,
       );
     }
+  }
+
+  /**
+   * Whether the `login.rate_limited` line must leave out the email hash: the email belongs to an
+   * account under deletion. One indexed lookup, only on this already-refused path (no Argon2, and
+   * the 429 does not depend on it). If the lookup fails, the hash is left out: privacy first.
+   */
+  private hidesEmailHash(email: string): Promise<boolean> {
+    return this.users.findByEmail(email).then(
+      (user) => isUnderDeletion(user?.status),
+      () => true,
+    );
   }
 
   /**
@@ -166,7 +190,10 @@ export class LoginService implements OnModuleInit {
 
     if (outcome.kind === 'user_inactive') {
       // The status changed between the password check and the lock. Same 401 as any other failure.
-      this.logger.log(`login.failed reason=user_inactive userId=${user.id}`);
+      // The status that counts is the LOCKED one: e.g. a deletion accepted in between.
+      this.logger.log(
+        `login.failed reason=user_inactive ${userIdField(user.id, outcome.status)}status=${outcome.status ?? '-'}`,
+      );
       throw invalidCredentials();
     }
 
@@ -202,9 +229,7 @@ export class LoginService implements OnModuleInit {
    * The `users` lock is the mutex: on a first login there is no challenge row to lock yet.
    */
   @Transactional()
-  private async createAttemptLocked(
-    userId: string,
-  ): Promise<NewAttemptOutcome> {
+  private async createAttemptLocked(userId: string): Promise<AttemptOutcome> {
     const user = await this.users.lockById(userId);
     const live = user
       ? await this.challenges.findOne({
@@ -219,6 +244,9 @@ export class LoginService implements OnModuleInit {
       live,
       now,
     });
+    if (decision.kind === 'user_inactive') {
+      return { kind: 'user_inactive', status: user?.status ?? null };
+    }
     if (decision.kind !== 'create') {
       return decision;
     }
@@ -325,6 +353,12 @@ export class LoginService implements OnModuleInit {
     if (!user) {
       await this.hasher.verify(this.dummyHash, password);
       return { ok: false, reason: 'unknown_email' };
+    }
+    if (user.passwordHash === null) {
+      // An anonymized row (deletion doc 1.3.6) has no hash. Still one Argon2 run, so this path takes
+      // as long as every other failure. Its email is a tombstone, so this is near-unreachable anyway.
+      await this.hasher.verify(this.dummyHash, password);
+      return { ok: false, reason: 'user_inactive', user };
     }
     if (!(await this.hasher.verify(user.passwordHash, password))) {
       return { ok: false, reason: 'wrong_password', user };

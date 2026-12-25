@@ -6,8 +6,10 @@ import type { FastifyRequest } from 'fastify';
 import { ConfigService } from '@/core/config/config.service';
 import { ApiException } from '@/core/http/api-exception';
 import { UserStatus } from '@/modules/users/entities/user.entity';
-import { UsersService } from '@/modules/users/users.service';
+import { RbacService } from '@/modules/rbac/rbac.service';
 
+import { ProtectedChain } from '../access/protected-chain.service';
+import { UserStatusReader } from '../access/user-status-reader';
 import { TokenService } from '../token.service';
 import { AccessTokenGuard } from './access-token.guard';
 
@@ -79,7 +81,10 @@ describe('AccessTokenGuard', () => {
         TokenService,
         { provide: JwtService, useValue: new JwtService({}) },
         { provide: ConfigService, useValue: { get: (k: string) => CONFIG[k] } },
-        { provide: UsersService, useValue: users },
+        // The guard delegates to the real chain; only its dependencies are faked.
+        ProtectedChain,
+        { provide: UserStatusReader, useValue: users },
+        { provide: RbacService, useValue: {} },
       ],
     }).compile();
 

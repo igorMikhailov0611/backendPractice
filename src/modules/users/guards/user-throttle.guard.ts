@@ -26,6 +26,7 @@ type LimitKey = Extract<
   | 'PROFILE_RATE_LIMIT_FOREIGN'
   | 'PROFILE_WRITE_RATE_LIMIT'
   | 'EMAIL_CHANGE_RATE_LIMIT'
+  | 'DELETION_CHALLENGE_RATE_LIMIT'
 >;
 
 /**
@@ -63,6 +64,13 @@ export const EMAIL_CHANGE_BUCKET: UserThrottleBucket = {
   name: 'email_change',
   ttlMs: HOUR,
   limit: 'EMAIL_CHANGE_RATE_LIMIT',
+};
+
+/** Deletion doc 1.6: at most 5 deletion-challenge messages (initiate + resend) per user per hour. */
+export const DELETION_CHALLENGE_BUCKET: UserThrottleBucket = {
+  name: 'deletion_challenge',
+  ttlMs: HOUR,
+  limit: 'DELETION_CHALLENGE_RATE_LIMIT',
 };
 
 export const USER_THROTTLE_KEY = 'throttle:user';

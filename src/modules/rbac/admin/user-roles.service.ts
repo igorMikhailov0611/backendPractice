@@ -4,7 +4,7 @@ import { In, Repository } from 'typeorm';
 import { Transactional } from 'typeorm-transactional';
 
 import { ApiException } from '@/core/http/api-exception';
-import { User } from '@/modules/users/entities/user.entity';
+import { isUnderDeletion, User } from '@/modules/users/entities/user.entity';
 
 import { Role } from '../entities/role.entity';
 import { UserRole } from '../entities/user-role.entity';
@@ -65,7 +65,7 @@ export class UserRolesService {
     dto: ReplaceUserRolesDto,
   ): Promise<Written<UserRolesDto>> {
     const version = await this.writer.bumpVersion();
-    await this.assertUserExists(userId);
+    await this.assertUserAssignable(userId);
     await this.assertRolesExist(dto.roleIds);
 
     // Full replacement: nothing references user_roles rows, so drop them all and insert the new set.
@@ -88,6 +88,30 @@ export class UserRolesService {
   private async assertUserExists(userId: string): Promise<void> {
     if (!(await this.users.existsBy({ id: userId }))) {
       throw notFound('User');
+    }
+  }
+
+  /**
+   * 404 for no row; 409 for an account being deleted or already deleted (deletion doc "Dependencies":
+   * "assigning a role checks that user's status again under the shared lock"). Read AFTER
+   * `bumpVersion()` took the policy lock, which deletion acceptance also takes first: either the
+   * deletion committed before us (we see `deleting` → 409), or it waits for us and then drops the
+   * roles we wrote. A role can never survive on a deleted account.
+   */
+  private async assertUserAssignable(userId: string): Promise<void> {
+    const user = await this.users.findOne({
+      where: { id: userId },
+      select: { id: true, status: true },
+    });
+    if (!user) {
+      throw notFound('User');
+    }
+    if (isUnderDeletion(user.status)) {
+      throw new ApiException(
+        HttpStatus.CONFLICT,
+        'conflict',
+        'Roles cannot be assigned to an account that is being deleted',
+      );
     }
   }
 

@@ -7,6 +7,7 @@ import { ApiException } from '@/core/http/api-exception';
 import type { PermissionPair } from '../decorators/require-permission.decorator';
 import { RbacService } from '../rbac.service';
 import type { RouteAccess } from '../types/route-access';
+import { OmitActorFromLogs } from '../decorators/omit-actor-from-logs.decorator';
 import { PermissionGuard } from './permission.guard';
 
 const USER_ID = '6f1c2d3e-0000-4000-8000-000000000042';
@@ -24,10 +25,14 @@ describe('PermissionGuard', () => {
   /** A plain function named like a handler: what `context.getHandler()` returns. */
   function findOne(): void {}
 
+  @OmitActorFromLogs()
+  class DeletionController {}
+
   function contextFor(
     routeAccess: RouteAccess | undefined,
     // `null`, not `undefined`, means "no user": passing `undefined` would trigger the default.
     user: { userId: string } | null = { userId: USER_ID },
+    controller: new () => unknown = UsersController,
   ): ExecutionContext {
     const request = {
       routeAccess,
@@ -35,7 +40,7 @@ describe('PermissionGuard', () => {
     } as unknown as FastifyRequest;
     return {
       getHandler: () => findOne,
-      getClass: () => UsersController,
+      getClass: () => controller,
       switchToHttp: () => ({ getRequest: () => request }),
     } as unknown as ExecutionContext;
   }
@@ -154,6 +159,34 @@ describe('PermissionGuard', () => {
       expect(rbac.authorize).not.toHaveBeenCalled();
       expect(warn).toHaveBeenCalledWith(
         `rbac.denied actorUserId=${USER_ID} op=UsersController.findOne permission=- action=- version=-`,
+      );
+    });
+  });
+
+  describe('@OmitActorFromLogs (deletion doc 1.5)', () => {
+    const onDeletionRoute = (required: PermissionPair | null) =>
+      contextFor(
+        { skipAccessCheck: false, required },
+        { userId: USER_ID },
+        DeletionController,
+      );
+
+    it('rbac.denied without actorUserId; same 403 as anywhere else', async () => {
+      rbac.authorize.mockResolvedValue({ allowed: false, version: 7 });
+
+      const err = await failure(onDeletionRoute(USERS_READ));
+
+      expect(err.code).toBe('permission_denied');
+      expect(warn).toHaveBeenCalledWith(
+        'rbac.denied op=DeletionController.findOne permission=users action=read version=7',
+      );
+    });
+
+    it('also for the receipt route without header and fallback pair', async () => {
+      await failure(onDeletionRoute(null));
+
+      expect(warn).toHaveBeenCalledWith(
+        'rbac.denied op=DeletionController.findOne permission=- action=- version=-',
       );
     });
   });

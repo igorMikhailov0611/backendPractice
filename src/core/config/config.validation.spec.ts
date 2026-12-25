@@ -21,6 +21,7 @@ const validEnv = {
   JWT_REFRESH_SECRET: 'r'.repeat(32),
   AUDIT_EMAIL_HMAC_KEY: 'e'.repeat(32),
   EMAIL_CHANGE_HMAC_KEY: 'm'.repeat(32),
+  DELETION_CHALLENGE_HMAC_KEY: 'd'.repeat(32),
   JWT_ISSUER: 'backend-practice-api',
   JWT_AUDIENCE: 'backend-practice-web',
   SMTP_HOST: 'localhost',
@@ -159,6 +160,10 @@ describe('configValidationSchema', () => {
       ['LOGIN_CHALLENGE_HMAC_KEY', 'EMAIL_CHANGE_HMAC_KEY'],
       ['JWT_ACCESS_SECRET', 'EMAIL_CHANGE_HMAC_KEY'],
       ['AUDIT_EMAIL_HMAC_KEY', 'EMAIL_CHANGE_HMAC_KEY'],
+      // deletion doc 1.1: distinct from the JWT, registration, login and email-change keys
+      ['DELETION_CHALLENGE_HMAC_KEY', 'JWT_ACCESS_SECRET'],
+      ['DELETION_CHALLENGE_HMAC_KEY', 'LOGIN_CHALLENGE_HMAC_KEY'],
+      ['DELETION_CHALLENGE_HMAC_KEY', 'EMAIL_CHANGE_HMAC_KEY'],
     ])('rejects %s equal to %s, naming both keys', (first, second) => {
       const shared = 's'.repeat(40);
       const message = validate({ [first]: shared, [second]: shared }).error
@@ -355,6 +360,50 @@ describe('configValidationSchema', () => {
         (validate({ JOBS_ENABLED: 'false' }).value as Config).JOBS_ENABLED,
       ).toBe(false);
     });
+  });
+
+  describe('user deletion keys (deletion doc 1.1, 1.6)', () => {
+    it('apply defaults: otp, 300 s lease, 5 messages/h, 60 status reads/min', () => {
+      expect(validate().value).toMatchObject({
+        DELETION_CONFIRMATION_METHOD: 'otp',
+        DELETION_WORKER_LEASE_SECONDS: 300,
+        DELETION_CHALLENGE_RATE_LIMIT: 5,
+        DELETION_STATUS_RATE_LIMIT: 60,
+      });
+    });
+
+    it.each([
+      [undefined, 'missing'],
+      ['', 'empty'],
+      ['d'.repeat(31), '31 bytes'],
+    ])('rejects DELETION_CHALLENGE_HMAC_KEY %p (%s)', (key) => {
+      expect(errorPaths({ DELETION_CHALLENGE_HMAC_KEY: key })).toEqual([
+        'DELETION_CHALLENGE_HMAC_KEY',
+      ]);
+    });
+
+    it('accepts magic_link and rejects an unknown method', () => {
+      expect(
+        errorPaths({ DELETION_CONFIRMATION_METHOD: 'magic_link' }),
+      ).toBeUndefined();
+      expect(errorPaths({ DELETION_CONFIRMATION_METHOD: 'sms' })).toEqual([
+        'DELETION_CONFIRMATION_METHOD',
+      ]);
+    });
+
+    it.each([
+      'DELETION_CHALLENGE_RATE_LIMIT',
+      'DELETION_STATUS_RATE_LIMIT',
+      'DELETION_WORKER_LEASE_SECONDS',
+    ])(
+      'converts %s from a string and rejects 0, a negative and a fraction',
+      (key) => {
+        expect(validate({ [key]: '70' }).value).toMatchObject({ [key]: 70 });
+        for (const bad of ['0', '-1', '1.5', 'many']) {
+          expect(errorPaths({ [key]: bad })).toEqual([key]);
+        }
+      },
+    );
   });
 
   describe('STORAGE_LOCAL_ROOT (viewing plan "Storage boundary")', () => {
