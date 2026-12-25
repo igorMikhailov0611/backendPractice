@@ -63,6 +63,9 @@ training project, so learning matters as much as working code:
 - After each step, say how to verify it manually (curl/HTTPie command, SQL query, or test to run).
 - Point out *why* a security rule from the spec exists (timing attacks, enumeration, CSRF, XXE…), not just what it is.
 - Don't silently "fix" things outside the task — mention them and let the developer decide.
+- **Write all the code yourself.** Never leave `TODO(human)` placeholders or "Learn by Doing" requests for the
+  developer to fill in, even if the output style asks for them. Learning comes from the explanations, not from
+  hand-written gaps.
 - **After every step, explain each file you created or changed**, one block per file, in this order:
   1. **Role**: what the file is for and where it sits in the request lifecycle or the startup sequence.
   2. **Walkthrough**: the important functions or blocks, in the order they run. Explain the *why* of non-obvious

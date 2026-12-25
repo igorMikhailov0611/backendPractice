@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
+import { ConfigService } from '@/core/config/config.service';
+import { parseCursorKeyRing } from '@/core/config/config.validation';
 import { JobsModule } from '@/core/jobs/jobs.module';
 import { StorageModule } from '@/core/storage/storage.module';
 import { AccessModule } from '@/modules/auth/access/access.module';
@@ -32,6 +34,9 @@ import { EmailChangeChallenge } from './entities/email-change-challenge.entity';
 import { StorageCleanupJob } from './entities/storage-cleanup-job.entity';
 import { User } from './entities/user.entity';
 import { OrphanUploadReconciler } from './jobs/orphan-upload.reconciler';
+import { AdminUsersController } from './listing/admin-users.controller';
+import { UserListCursor } from './listing/user-list-cursor';
+import { UserListService } from './listing/user-list.service';
 import { StorageCleanupWorker } from './jobs/storage-cleanup.worker';
 import { UserPhotoService } from './user-photo.service';
 import { UserUpdateService } from './user-update.service';
@@ -70,7 +75,7 @@ import { UsersService } from './users.service';
     // AccessModule: deletion-confirm runs the protected chain inside its handler (receipt route).
     AccessModule,
   ],
-  controllers: [UsersController, DeletionController],
+  controllers: [UsersController, DeletionController, AdminUsersController],
   providers: [
     UsersService,
     UserUpdateService,
@@ -94,6 +99,18 @@ import { UsersService } from './users.service';
       inject: [ProfilePhotoEraser, LoginFailuresEraser],
     },
     EraserRegistry,
+    // The cursor signer is pure (listing plan C3); the key ring is read once here. Boot already
+    // validated it (config.validation.ts), so parsing cannot throw at this point.
+    {
+      provide: UserListCursor,
+      useFactory: (config: ConfigService) =>
+        new UserListCursor(
+          parseCursorKeyRing(config.get('USER_LIST_CURSOR_HMAC_KEYS')),
+          config.get('USER_LIST_CURSOR_ACTIVE_KEY_ID'),
+        ),
+      inject: [ConfigService],
+    },
+    UserListService,
   ],
   // EraserRegistry: readiness (HealthModule) checks that every required eraser is registered.
   exports: [UsersService, EraserRegistry],

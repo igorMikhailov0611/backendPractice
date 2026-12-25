@@ -20,6 +20,21 @@ export function isUniqueViolation(error: unknown): boolean {
   return false;
 }
 
+/** 57014 query_canceled: raised when `statement_timeout` stops a query (or a cancel request). */
+export const PG_QUERY_CANCELED = '57014';
+
+/**
+ * True when Postgres cancelled the query, e.g. `SET LOCAL statement_timeout` ran out
+ * (listing doc 1.3.1: "a timeout of 2 seconds … the response is 503").
+ */
+export function isQueryCanceled(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error as { driverError?: { code?: unknown } }).driverError?.code ===
+      PG_QUERY_CANCELED
+  );
+}
+
 /** Node socket errors: Postgres is down, unreachable or the connection dropped mid-query. */
 const NETWORK_ERROR_CODES = new Set([
   'ECONNREFUSED',

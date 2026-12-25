@@ -27,6 +27,7 @@ type LimitKey = Extract<
   | 'PROFILE_WRITE_RATE_LIMIT'
   | 'EMAIL_CHANGE_RATE_LIMIT'
   | 'DELETION_CHALLENGE_RATE_LIMIT'
+  | 'USER_LIST_RATE_LIMIT_USER'
 >;
 
 /**
@@ -71,6 +72,13 @@ export const DELETION_CHALLENGE_BUCKET: UserThrottleBucket = {
   name: 'deletion_challenge',
   ttlMs: HOUR,
   limit: 'DELETION_CHALLENGE_RATE_LIMIT',
+};
+
+/** Listing doc 1.6: `GET /admin/users`, 60 requests per actor per minute (the per-IP 120 is a named throttler). */
+export const USER_LIST_BUCKET: UserThrottleBucket = {
+  name: 'user_list',
+  ttlMs: MINUTE,
+  limit: 'USER_LIST_RATE_LIMIT_USER',
 };
 
 export const USER_THROTTLE_KEY = 'throttle:user';
