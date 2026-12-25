@@ -25,6 +25,9 @@ process.env.POSTGRES_MIGRATIONS_RUN = 'true';
 process.env.THROTTLE_GLOBAL_LIMIT = '1000';
 process.env.REGISTRATION_RATE_LIMIT = '1000';
 process.env.AUTH_RATE_LIMIT = '1000';
+// Per-user write budgets (hourly): lowered only by users-rate-limit.e2e-spec.ts, via overrideConfig.
+process.env.PROFILE_WRITE_RATE_LIMIT = '1000';
+process.env.EMAIL_CHANGE_RATE_LIMIT = '1000';
 
 // A fixed allowlist, independent of the developer's .env, for the CSRF tests.
 process.env.TRUSTED_ORIGINS = 'https://app.e2e.test';

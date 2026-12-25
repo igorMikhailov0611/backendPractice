@@ -80,3 +80,20 @@ export function loginTokenFrom(text: string): string {
   if (!token) throw new Error(`No login token in email:\n${text}`);
   return token;
 }
+
+/** "Your email change code: 123456" (MailService.sendEmailChangeOtp). */
+export function emailChangeOtpFrom(text: string): string {
+  const code = /email change code: (\d{6})/.exec(text)?.[1];
+  if (!code) throw new Error(`No email-change code in email:\n${text}`);
+  return code;
+}
+
+/** "…/email-change/confirm#token=<uuid>.<43 chars>" (MailService.sendEmailChangeMagicLink). */
+export function emailChangeTokenFrom(text: string): string {
+  const token =
+    /email-change\/confirm#token=([0-9a-f-]{36}\.[A-Za-z0-9_-]{43})/.exec(
+      text,
+    )?.[1];
+  if (!token) throw new Error(`No email-change token in email:\n${text}`);
+  return token;
+}

@@ -95,6 +95,43 @@ export class MailService {
     });
   }
 
+  /**
+   * Self email change (update doc 1.3.2): sent to the NEW address only. Receiving it proves control
+   * of that mailbox; the confirm request (with the session cookie) proves who the user is.
+   */
+  sendEmailChangeOtp(to: string, code: string): Promise<void> {
+    return this.send({
+      to,
+      subject: 'Confirm your new email address',
+      text: [
+        `Your email change code: ${code}`,
+        '',
+        `It expires in ${TTL_MINUTES} minutes.`,
+        'If you did not ask to change your email, ignore this message.',
+      ].join('\n'),
+    });
+  }
+
+  /**
+   * `token` is `<challengeId>.<secret>`. Fragment, not query: it never reaches a server log or a
+   * Referer header, and merely opening the link changes nothing; the page POSTs it with the cookie.
+   */
+  sendEmailChangeMagicLink(to: string, token: string): Promise<void> {
+    const link = `${this.config.get('FRONTEND_BASE_URL')}/email-change/confirm#token=${token}`;
+
+    return this.send({
+      to,
+      subject: 'Confirm your new email address',
+      text: [
+        'Open this link while logged in to confirm your new email address:',
+        link,
+        '',
+        `It expires in ${TTL_MINUTES} minutes and works once.`,
+        'If you did not ask to change your email, ignore this message.',
+      ].join('\n'),
+    });
+  }
+
   private async send(mail: Mail): Promise<void> {
     try {
       await this.transport.sendMail({

@@ -43,8 +43,11 @@ const EDITABLE_STATUSES: ReadonlySet<UserStatus> = new Set([
   UserStatus.Blocked,
 ]);
 
-/** Same columns as `UsersService.findProfileById`: the projector's inputs, never `password_hash`. */
-const PROFILE_SELECT = {
+/**
+ * Same columns as `UsersService.findProfileById`: the projector's inputs, never `password_hash`.
+ * Exported for the other users-module writes (email-change confirm, photo upload).
+ */
+export const PROFILE_SELECT = {
   id: true,
   email: true,
   displayName: true,

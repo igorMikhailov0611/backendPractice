@@ -15,6 +15,7 @@ import { AppModule } from '@/core/app/app.module';
 import { ConfigService } from '@/core/config/config.service';
 import { Config } from '@/core/config/config.types';
 import { FASTIFY_MAX_PARAM_LENGTH } from '@/core/http/fastify.constants';
+import { registerMultipart } from '@/core/http/multipart';
 import { registerRequestContext } from '@/core/logging/request-context';
 
 /**
@@ -41,6 +42,8 @@ export async function createE2eApp(
   // Same as main.ts: the request id every log line carries.
   registerRequestContext(app.getHttpAdapter().getInstance());
   // Same as main.ts: without it, reply.setCookie doesn't exist and request.cookies is undefined.
+  // Same as main.ts: multipart parsing for the photo upload (strict global limits, see the helper).
+  await registerMultipart(app);
   await app.register(fastifyCookie, {
     secret: app.get(ConfigService).get('COOKIE_SECRET'),
   });
@@ -68,7 +71,8 @@ export async function resetDatabase(
 
   await dataSource.query(
     `TRUNCATE registration_challenges, login_challenges, login_failures, users,
-       user_roles, grant_actions, grants, permission_actions, permissions, roles
+       user_roles, grant_actions, grants, permission_actions, permissions, roles,
+       email_change_challenges, storage_cleanup_jobs
      RESTART IDENTITY CASCADE`,
   );
   await dataSource.query(

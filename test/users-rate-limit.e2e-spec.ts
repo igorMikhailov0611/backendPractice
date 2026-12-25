@@ -152,4 +152,73 @@ describe('Profile rate limit (e2e, viewing Step 7)', () => {
 
     expect(codes).toEqual([400, 400, 429]);
   });
+
+  describe('write budgets (update doc 1.6, update Step A11)', () => {
+    const write = (
+      method: 'PATCH' | 'PUT' | 'DELETE',
+      url: string,
+      payload?: object,
+    ) =>
+      app.inject({
+        method,
+        url,
+        cookies: { access_token: plain.token },
+        ...(payload ? { payload } : {}),
+      });
+
+    it('PATCH + photo PUT/DELETE share one hourly budget; the next write → 429 (Retry-After ≈ 1 h); reads are unaffected', async () => {
+      overrideConfig(app, { PROFILE_WRITE_RATE_LIMIT: '3' });
+
+      const codes = [
+        (await write('PATCH', `/users/${plain.id}`, { displayName: 'A' }))
+          .statusCode,
+        (await write('DELETE', `/users/${plain.id}/photo`)).statusCode,
+        // Not multipart → 415 from the handler, but the guard already counted it.
+        (await write('PUT', `/users/${plain.id}/photo`, { file: 'x' }))
+          .statusCode,
+      ];
+      expect(codes).toEqual([200, 204, 415]);
+
+      const blocked = await write('PATCH', `/users/${plain.id}`, {
+        displayName: 'B',
+      });
+      expect(blocked.statusCode).toBe(429);
+      expect(blocked.json<{ code: string }>().code).toBe('rate_limit_exceeded');
+      expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(3500);
+      expect((await get(plain.token, `/users/${plain.id}`)).statusCode).toBe(
+        200,
+      );
+    });
+
+    it('email-change initiate + resend: EMAIL_CHANGE_RATE_LIMIT messages per hour, then 429', async () => {
+      overrideConfig(app, { EMAIL_CHANGE_RATE_LIMIT: '2' });
+      const start = () =>
+        app.inject({
+          method: 'POST',
+          url: `/users/${plain.id}/email-change`,
+          cookies: { access_token: plain.token },
+          payload: { newEmail: `limit-new-${randomUUID()}@example.com` },
+        });
+
+      const first = await start();
+      expect(first.statusCode).toBe(202);
+      const { challengeId } = first.json<{ challengeId: string }>();
+      await db.query(
+        `UPDATE email_change_challenges SET last_sent_at = now() - interval '2 minutes' WHERE id = $1`,
+        [challengeId],
+      );
+      const resend = await app.inject({
+        method: 'POST',
+        url: `/users/${plain.id}/email-change/resend`,
+        cookies: { access_token: plain.token },
+        payload: { challengeId },
+      });
+      expect(resend.statusCode).toBe(202);
+
+      const third = await start();
+      expect(third.statusCode).toBe(429);
+      // The hourly guard, not the 60 s pause (which was moved out of the way above).
+      expect(Number(third.headers['retry-after'])).toBeGreaterThan(60);
+    });
+  });
 });

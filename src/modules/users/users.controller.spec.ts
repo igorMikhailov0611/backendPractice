@@ -10,7 +10,9 @@ import { StorageAdapter } from '@/core/storage/storage.adapter';
 import { OwnershipService } from '@/modules/rbac/ownership.service';
 
 import { User, UserStatus } from './entities/user.entity';
-import { ProfileThrottleGuard } from './guards/profile-throttle.guard';
+import { UserThrottleGuard } from './guards/user-throttle.guard';
+import { EmailChangeService } from './email-change.service';
+import { UserPhotoService } from './user-photo.service';
 import { UserUpdateService } from './user-update.service';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
@@ -74,11 +76,14 @@ describe('UsersController.getById', () => {
         { provide: StorageAdapter, useValue: { read: jest.fn() } },
         // The read routes never touch the write service (PATCH is covered by users-update.e2e-spec.ts).
         { provide: UserUpdateService, useValue: {} },
+        // The write routes are covered by the e2e suites (email change, photo upload).
+        { provide: EmailChangeService, useValue: {} },
+        { provide: UserPhotoService, useValue: {} },
       ],
     })
-      // The rate limit is tested on its own (profile-throttle.guard.spec.ts); calling the handler
+      // The rate limit is tested on its own (user-throttle.guard.spec.ts); calling the handler
       // directly never runs guards, but Nest still instantiates @UseGuards ones at compile time.
-      .overrideGuard(ProfileThrottleGuard)
+      .overrideGuard(UserThrottleGuard)
       .useValue({ canActivate: () => true })
       .compile();
     controller = moduleRef.get(UsersController);
@@ -205,11 +210,14 @@ describe('UsersController.getPhoto', () => {
         { provide: ConfigService, useValue: { get: () => 'unused' } },
         { provide: StorageAdapter, useValue: storage },
         { provide: UserUpdateService, useValue: {} },
+        // The write routes are covered by the e2e suites (email change, photo upload).
+        { provide: EmailChangeService, useValue: {} },
+        { provide: UserPhotoService, useValue: {} },
       ],
     })
-      // The rate limit is tested on its own (profile-throttle.guard.spec.ts); calling the handler
+      // The rate limit is tested on its own (user-throttle.guard.spec.ts); calling the handler
       // directly never runs guards, but Nest still instantiates @UseGuards ones at compile time.
-      .overrideGuard(ProfileThrottleGuard)
+      .overrideGuard(UserThrottleGuard)
       .useValue({ canActivate: () => true })
       .compile();
     controller = moduleRef.get(UsersController);
@@ -366,9 +374,12 @@ describe('UsersController audit lines', () => {
         },
         { provide: StorageAdapter, useValue: storage },
         { provide: UserUpdateService, useValue: {} },
+        // The write routes are covered by the e2e suites (email change, photo upload).
+        { provide: EmailChangeService, useValue: {} },
+        { provide: UserPhotoService, useValue: {} },
       ],
     })
-      .overrideGuard(ProfileThrottleGuard)
+      .overrideGuard(UserThrottleGuard)
       .useValue({ canActivate: () => true })
       .compile();
     controller = moduleRef.get(UsersController);

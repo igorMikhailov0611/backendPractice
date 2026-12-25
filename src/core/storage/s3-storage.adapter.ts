@@ -3,6 +3,8 @@ import { Readable } from 'node:stream';
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
 import { Logger } from '@nestjs/common';
@@ -10,13 +12,18 @@ import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@/core/config/config.service';
 
 import {
+  isFolderPrefix,
   isWellFormedKey,
   StorageAdapter,
   type StorageDeleteResult,
+  type StorageListResult,
   type StorageNotFound,
   type StorageReadResult,
   type StorageUnavailable,
+  type StorageWriteResult,
 } from './storage.adapter';
+
+type Op = 'read' | 'delete' | 'write' | 'list';
 
 const NOT_FOUND: StorageNotFound = { status: 'not_found' };
 const UNAVAILABLE: StorageUnavailable = { status: 'unavailable' };
@@ -113,8 +120,78 @@ export class S3StorageAdapter extends StorageAdapter {
     }
   }
 
+  /**
+   * PutObject is atomic on S3: readers see the old state or the complete new object, never a part.
+   * `ContentType` is stored with the object, so a direct download is never sniffed as HTML.
+   */
+  async write(
+    key: string,
+    bytes: Buffer,
+    contentType: string,
+  ): Promise<StorageWriteResult> {
+    if (!this.accepts(key, 'write')) return UNAVAILABLE;
+
+    try {
+      await this.client.send(
+        new PutObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+          Body: bytes,
+          ContentType: contentType,
+          ContentLength: bytes.length,
+        }),
+      );
+      return { status: 'written' };
+    } catch (error) {
+      this.logFailure('write', error);
+      return UNAVAILABLE;
+    }
+  }
+
+  /**
+   * ListObjectsV2 pages through at most 1000 keys per call; `ContinuationToken` fetches the next page.
+   * `LastModified` is the time of the last PUT (S3 objects are immutable, so it never moves later).
+   */
+  async listOlderThan(
+    prefix: string,
+    cutoff: Date,
+  ): Promise<StorageListResult> {
+    if (!isFolderPrefix(prefix)) {
+      this.logger.warn(`storage.invalid_key driver=s3 op=list`);
+      return UNAVAILABLE;
+    }
+
+    const keys: string[] = [];
+    let token: string | undefined;
+    try {
+      do {
+        const page = await this.client.send(
+          new ListObjectsV2Command({
+            Bucket: this.bucket,
+            Prefix: prefix,
+            ContinuationToken: token,
+          }),
+        );
+        for (const object of page.Contents ?? []) {
+          if (
+            object.Key &&
+            object.LastModified &&
+            object.LastModified < cutoff
+          ) {
+            keys.push(object.Key);
+          }
+        }
+        token = page.IsTruncated ? page.NextContinuationToken : undefined;
+      } while (token);
+      return { status: 'listed', keys };
+    } catch (error) {
+      this.logFailure('list', error);
+      return UNAVAILABLE;
+    }
+  }
+
   /** The shared key shape + an audit line for a refused key (same line as the local driver). */
-  private accepts(key: string, op: 'read' | 'delete'): boolean {
+  private accepts(key: string, op: Op): boolean {
     if (isWellFormedKey(key)) return true;
     this.logger.warn(`storage.invalid_key driver=s3 op=${op}`);
     return false;
@@ -143,10 +220,15 @@ export class S3StorageAdapter extends StorageAdapter {
     if (name === 'NoSuchKey') {
       return NOT_FOUND;
     }
-    // The name only: a fixed S3 / SDK code. Never `error.message` (it can carry the key or bucket).
+    this.logFailure(op, error);
+    return UNAVAILABLE;
+  }
+
+  /** The error NAME only: a fixed S3 / SDK code. Never `error.message` (it can carry the key or bucket). */
+  private logFailure(op: Op, error: unknown): void {
+    const name = error instanceof Error ? error.name : undefined;
     this.logger.warn(
       `storage.error driver=s3 op=${op} code=${name ?? 'unknown'}`,
     );
-    return UNAVAILABLE;
   }
 }

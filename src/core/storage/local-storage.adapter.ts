@@ -1,15 +1,30 @@
 import { Logger } from '@nestjs/common';
-import { type FileHandle, open, unlink } from 'node:fs/promises';
-import { isAbsolute, resolve, sep } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import {
+  type FileHandle,
+  mkdir,
+  open,
+  readdir,
+  rename,
+  stat,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import {
+  isFolderPrefix,
   isWellFormedKey,
   StorageAdapter,
   type StorageDeleteResult,
+  type StorageListResult,
   type StorageNotFound,
   type StorageReadResult,
   type StorageUnavailable,
+  type StorageWriteResult,
 } from './storage.adapter';
+
+type Op = 'read' | 'delete' | 'write' | 'list';
 
 const NOT_FOUND: StorageNotFound = { status: 'not_found' };
 const UNAVAILABLE: StorageUnavailable = { status: 'unavailable' };
@@ -94,8 +109,68 @@ export class LocalStorageAdapter extends StorageAdapter {
     }
   }
 
+  /**
+   * Temp file + `rename`: rename inside one file system is atomic, so a concurrent `read` sees either
+   * no object or the whole object, never a half-written photo. `wx` = fail if the temp name exists.
+   * The content type is not stored: the file system has no place for it, and photos are always WebP.
+   */
+  // No `contentType` parameter: an override may take fewer arguments, and this driver ignores it.
+  async write(key: string, bytes: Buffer): Promise<StorageWriteResult> {
+    const path = this.pathFor(key, 'write');
+    if (path === null) return UNAVAILABLE;
+
+    const temp = `${path}.${randomBytes(8).toString('hex')}.tmp`;
+    try {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(temp, bytes, { flag: 'wx' });
+      await rename(temp, path);
+      return { status: 'written' };
+    } catch (error) {
+      await unlink(temp).catch(() => undefined);
+      this.logFailure('write', error);
+      return UNAVAILABLE;
+    }
+  }
+
+  /** Every file under `<root>/<prefix>` (recursively) whose mtime is before `cutoff`, as `/`-keys. */
+  async listOlderThan(
+    prefix: string,
+    cutoff: Date,
+  ): Promise<StorageListResult> {
+    const dir = isFolderPrefix(prefix) ? resolveKey(this.root, prefix) : null;
+    if (dir === null) {
+      this.logger.warn(`storage.invalid_key driver=local op=list`);
+      return UNAVAILABLE;
+    }
+
+    try {
+      const entries = await readdir(dir, {
+        recursive: true,
+        withFileTypes: true,
+      });
+      const keys: string[] = [];
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        const path = join(entry.parentPath, entry.name);
+        const { mtime } = await stat(path);
+        if (mtime < cutoff) {
+          // Keys always use `/`, whatever the platform separator is.
+          keys.push(relative(this.root, path).split(sep).join('/'));
+        }
+      }
+      return { status: 'listed', keys };
+    } catch (error) {
+      // No folder yet = nothing was ever written under the prefix.
+      if ((error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
+        return { status: 'listed', keys: [] };
+      }
+      this.logFailure('list', error);
+      return UNAVAILABLE;
+    }
+  }
+
   /** `resolveKey` + an audit line for a refused key. The key itself is never logged. */
-  private pathFor(key: string, op: 'read' | 'delete'): string | null {
+  private pathFor(key: string, op: Op): string | null {
     const path = resolveKey(this.root, key);
     if (path === null) {
       this.logger.warn(`storage.invalid_key driver=local op=${op}`);
@@ -116,9 +191,15 @@ export class LocalStorageAdapter extends StorageAdapter {
     if (code === 'ENOENT' || code === 'ENOTDIR') {
       return NOT_FOUND;
     }
+    this.logFailure(op, error);
+    return UNAVAILABLE;
+  }
+
+  /** The fs error CODE only: `message` and `path` contain the absolute path. */
+  private logFailure(op: Op, error: unknown): void {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
     this.logger.warn(
       `storage.error driver=local op=${op} code=${code ?? 'unknown'}`,
     );
-    return UNAVAILABLE;
   }
 }

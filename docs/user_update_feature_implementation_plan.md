@@ -41,7 +41,7 @@ in-process through `@nestjs/schedule` (see "Shared infrastructure").
 | Background runner | new `src/core/jobs/` (`@nestjs/schedule`) | `JOBS_ENABLED` (false in e2e); each worker exposes `tick()` so tests drive it deterministically; claims use `FOR UPDATE SKIP LOCKED` |
 | CORS headers | [main.ts](../src/main.ts) | add `Idempotency-Key`, `Deletion-Receipt` to `allowedHeaders` (used by deletion) |
 | `distinctSecrets` | [config.validation.ts](../src/core/config/config.validation.ts) | append each new key to `DISTINCT_SECRET_KEYS` |
-| Per-user throttling | from [profile-throttle.guard.ts](../src/modules/users/guards/profile-throttle.guard.ts) | Generalize into `UserThrottleGuard` configured per route by decorator (`bucket`, `limit`, `ttl`); the profile limit becomes one usage |
+| Per-user throttling | [user-throttle.guard.ts](../src/modules/users/guards/user-throttle.guard.ts) (was `profile-throttle.guard.ts`) | Generalize into `UserThrottleGuard` configured per route by decorator (`bucket`, `limit`, `ttl`); the profile limit becomes one usage |
 | Admin invariant | [policy-writer.service.ts](../src/modules/rbac/policy-writer.service.ts) `assertAdminRemains()` | Already counts only `active` holders: reused unchanged by blocking and deletion |
 
 New dependencies: `@fastify/multipart`, `sharp`, `@nestjs/schedule`.
@@ -105,20 +105,44 @@ Never values, emails, object keys or bytes.
 
 ## Steps
 
-| # | Step | Verify |
-| --- | --- | --- |
-| 0 | Docs: this file, the deletion and listing plans, the three requirement docs, CLAUDE.md exceptions | — |
-| A1 | Migration + entities (`EmailChangeChallenge`, `StorageCleanupJob`) | `migration:run`, `\d`, bad inserts rejected, `migration:revert` |
-| A2 | Config keys + `distinctSecrets` | `config.validation.spec.ts` |
-| A3 | `ChallengeHasher` extraction (auth unchanged) + shared challenge decision | existing auth specs green + new decision spec |
-| A4 | `PATCH` displayName only (self + foreign), duplicate-key scanner, NFC / control-char validator | unit + `users-update.e2e-spec.ts` |
-| A5 | `PATCH` email + status (admin), savepoint 409, `admin_override`, blocking + invariant + challenge consumption | e2e: email race, blocking the last admin → 409 |
-| A6 | Email-change initiate + resend + MailService templates | e2e with Mailpit / mocked transport |
-| A7 | Email-change confirm (OTP + magic link) | e2e: 5th OTP, conflict, inactive, admin_override |
-| A8 | `StorageAdapter.write` / `listOlderThan`, both drivers | contract spec (local + SeaweedFS) |
-| A9 | `PUT` / `DELETE` photo + image pipeline | unit on fixture images (EXIF GPS stripped, SVG/GIF → 415, decompression bomb → 400) + e2e |
-| A10 | `@nestjs/schedule`, `JOBS_ENABLED`, cleanup worker + orphan reconciler | unit `tick()` with mocked storage |
-| A11 | `UserThrottleGuard` limits, OpenAPI, audit lines | e2e with lowered limits, `openapi.e2e-spec.ts` |
+| # | Step | Verify | Status |
+| --- | --- | --- | --- |
+| 0 | Docs: this file, the deletion and listing plans, the three requirement docs, CLAUDE.md exceptions | — | ✅ done |
+| A1 | Migration + entities (`EmailChangeChallenge`, `StorageCleanupJob`) | `migration:run`, `\d`, bad inserts rejected, `migration:revert` | ✅ done |
+| A2 | Config keys + `distinctSecrets` | `config.validation.spec.ts` | ✅ done |
+| A3 | `ChallengeHasher` extraction (auth unchanged) + shared challenge decision | existing auth specs green + new decision spec | ✅ done |
+| A4 | `PATCH` displayName only (self + foreign), duplicate-key scanner, NFC / control-char validator | unit + `users-update.e2e-spec.ts` | ✅ done |
+| A5 | `PATCH` email + status (admin), savepoint 409, `admin_override`, blocking + invariant + challenge consumption | e2e: email race, blocking the last admin → 409 | ✅ done |
+| A6 | Email-change initiate + resend + MailService templates | e2e with Mailpit / mocked transport | ✅ done |
+| A7 | Email-change confirm (OTP + magic link) | e2e: 5th OTP, conflict, inactive, admin_override | ✅ done |
+| A8 | `StorageAdapter.write` / `listOlderThan`, both drivers | contract spec (local + SeaweedFS) | ✅ done |
+| A9 | `PUT` / `DELETE` photo + image pipeline | unit on fixture images (EXIF GPS stripped, SVG/GIF → 415, decompression bomb → 400) + e2e | ✅ done |
+| A10 | `@nestjs/schedule`, `JOBS_ENABLED`, cleanup worker + orphan reconciler | unit `tick()` with mocked storage | ✅ done |
+| A11 | `UserThrottleGuard` limits, OpenAPI, audit lines | e2e with lowered limits, `openapi.e2e-spec.ts` | ✅ done |
+
+### Notes from implementation (A5–A11)
+
+Where the code ended up differing from the text above, and why:
+
+- **PATCH has no savepoint (A5).** Every failure after its `UPDATE` must answer 409 *with no changes*, so rolling back
+  the whole transaction is exactly right. Only email-change confirm needs a savepoint: it must still commit
+  `email_conflict` after the failed `UPDATE`.
+- **The confirm savepoint is plain SQL (A7).** typeorm-transactional 0.5 runs `Propagation.NESTED` like `REQUIRES_NEW`
+  (a second connection, no `SAVEPOINT`). That connection waits for the `users` row lock the request already holds: a
+  self-deadlock. `EmailChangeService` issues `SAVEPOINT` / `ROLLBACK TO SAVEPOINT` / `RELEASE` itself through
+  `Repository.query()`, which runs on the transaction's own connection.
+- **`@nestjs/schedule` is 6.x (A10).** 12.x is ESM-only and cannot be loaded by Jest's CommonJS runtime; 6.1.3 supports
+  Nest 11.
+- **The cleanup worker uses a lease by schedule (A10)**, not a lock held during storage I/O. One statement claims due
+  jobs (`FOR UPDATE SKIP LOCKED`), increments `attempts` and sets `next_attempt_at = now() + 1 min`. The delete then runs
+  outside any transaction; a crash only means the job is due again a minute later. A job left queued after its 5th run
+  is marked `failed` (`attempts_exhausted`). A key still in `users.photo_key` fails as `still_referenced`.
+- **Photo request order (A9):** permission → multipart (415 / 413 / 400) → signature + MIME (415) → decode and re-encode
+  (400) → 404 → unlocked pre-check (404 / 409) → storage write (503) → locked swap. Every request-only check runs before
+  the database, and a missing or non-editable target never costs a storage write.
+- **The email-change limit counts requests (A11)**, including ones refused by the 60 s pause, because it is a route
+  guard. Counting only delivered messages would mean moving it into the service.
+- **CORS** already allows `Idempotency-Key` and `Deletion-Receipt` (shared infrastructure for deletion).
 
 ## Out of scope
 

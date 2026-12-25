@@ -8,7 +8,10 @@ import type { StorageAdapter } from './storage.adapter';
 /** What a contract run needs from a driver's test setup. */
 export interface StorageContractSubject {
   adapter: StorageAdapter;
-  /** Stores an object under `key` WITHOUT the adapter (it has no write yet: profile editing adds one). */
+  /**
+   * Stores an object under `key` WITHOUT the adapter, so the read/delete cases do not depend on
+   * `write` being correct (that has its own cases below).
+   */
   put(key: string, bytes: Buffer): Promise<void>;
   /** Called after each case: remove what `put` created. */
   cleanup?(): Promise<void>;
@@ -53,8 +56,20 @@ export function describeStorageAdapterContract(
       }
     });
 
+    /** Keys this case wrote through `adapter.write`, removed after it (the S3 bucket is shared). */
+    let written: string[];
+    const write = async (key: string, bytes = BYTES) => {
+      written.push(key);
+      return subject.adapter.write(key, bytes, 'image/webp');
+    };
+
+    beforeEach(() => {
+      written = [];
+    });
+
     afterEach(async () => {
       jest.restoreAllMocks();
+      await Promise.all(written.map((key) => subject.adapter.delete(key)));
       await subject.cleanup?.();
     });
 
@@ -106,6 +121,88 @@ export function describeStorageAdapterContract(
           subject.adapter.read(`${prefix}/x/../photo.webp`),
         ).resolves.toEqual({ status: 'not_found' });
       });
+    });
+
+    describe('write', () => {
+      it('→ written, and a read returns exactly those bytes', async () => {
+        const key = `${prefix}/photos/new.webp`;
+
+        await expect(write(key)).resolves.toEqual({ status: 'written' });
+
+        const result = await subject.adapter.read(key);
+        expect(result.status).toBe('found');
+        if (result.status !== 'found') return;
+        expect((await collect(result.stream)).equals(BYTES)).toBe(true);
+        expect(logs).toEqual([]);
+      });
+
+      it('the same key again replaces the object completely', async () => {
+        const key = `${prefix}/photo.webp`;
+        await write(key, Buffer.from('a much longer first version'));
+
+        await write(key, Buffer.from('v2'));
+
+        const result = await subject.adapter.read(key);
+        if (result.status !== 'found') throw new Error(result.status);
+        expect((await collect(result.stream)).toString()).toBe('v2');
+      });
+
+      it.each(['', '/etc/passwd', 'users/../photo.webp'])(
+        'a malformed key %p → unavailable (fail closed), nothing written, the key not logged',
+        async (key) => {
+          await expect(
+            subject.adapter.write(key, BYTES, 'image/webp'),
+          ).resolves.toEqual({ status: 'unavailable' });
+          expect(logs).toEqual([
+            expect.stringMatching(/^storage\.invalid_key driver=\S+ op=write$/),
+          ]);
+        },
+      );
+    });
+
+    describe('listOlderThan', () => {
+      it('lists keys under the prefix written before the cutoff, and only those', async () => {
+        await write(`${prefix}/photos/a.webp`);
+        await write(`${prefix}/photos/nested/b.webp`);
+        await write(`${prefix}/other/c.webp`);
+        const future = new Date(Date.now() + 60_000);
+
+        const result = await subject.adapter.listOlderThan(
+          `${prefix}/photos/`,
+          future,
+        );
+
+        expect(result.status).toBe('listed');
+        if (result.status !== 'listed') return;
+        expect(result.keys.sort()).toEqual([
+          `${prefix}/photos/a.webp`,
+          `${prefix}/photos/nested/b.webp`,
+        ]);
+      });
+
+      it('an object newer than the cutoff is not listed (an upload still in flight)', async () => {
+        await write(`${prefix}/photos/a.webp`);
+        const past = new Date(Date.now() - 60_000);
+
+        await expect(
+          subject.adapter.listOlderThan(`${prefix}/photos/`, past),
+        ).resolves.toEqual({ status: 'listed', keys: [] });
+      });
+
+      it('an empty or missing prefix → listed, no keys', async () => {
+        await expect(
+          subject.adapter.listOlderThan(`${prefix}/nothing/`, new Date()),
+        ).resolves.toEqual({ status: 'listed', keys: [] });
+      });
+
+      it.each(['photos', '../', '/photos/'])(
+        'a prefix that is not a folder key %p → unavailable',
+        async (bad) => {
+          await expect(
+            subject.adapter.listOlderThan(bad, new Date()),
+          ).resolves.toEqual({ status: 'unavailable' });
+        },
+      );
     });
 
     describe('delete', () => {

@@ -1,14 +1,19 @@
 import {
+  applyDecorators,
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
   HttpStatus,
   Logger,
   Param,
   Patch,
+  Post,
+  Put,
+  Req,
   Res,
   StreamableFile,
-  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import {
@@ -17,6 +22,12 @@ import {
   ApiCookieAuth,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
+  ApiAcceptedResponse,
+  ApiBody,
+  ApiConsumes,
+  ApiNoContentResponse,
+  ApiPayloadTooLargeResponse,
+  ApiUnsupportedMediaTypeResponse,
   ApiOkResponse,
   ApiServiceUnavailableResponse,
   ApiTags,
@@ -24,7 +35,7 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { isUUID } from 'class-validator';
-import type { FastifyReply } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { ConfigService } from '@/core/config/config.service';
 import { ApiException, type ErrorCode } from '@/core/http/api-exception';
@@ -37,9 +48,16 @@ import {
 import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 import { ACCESS_TOKEN_COOKIE } from '@/modules/auth/token.constants';
 import type { AuthenticatedUser } from '@/modules/auth/types/authenticated-user';
+import { ChallengeMethod } from '@/modules/auth/entities/registration-challenge.entity';
 import { RequirePermission } from '@/modules/rbac/decorators/require-permission.decorator';
 import { OwnershipService } from '@/modules/rbac/ownership.service';
 
+import {
+  ConfirmEmailChangeDto,
+  EmailChangeAcceptedDto,
+  ResendEmailChangeDto,
+  StartEmailChangeDto,
+} from './dto/email-change.dto';
 import {
   isPhotoVisible,
   SafeProfileDto,
@@ -52,7 +70,19 @@ import {
   UpdateUserDto,
 } from './dto/update-user.dto';
 import { UserIdParamDto } from './dto/user-id-param.dto';
-import { ProfileThrottleGuard } from './guards/profile-throttle.guard';
+import {
+  EmailChangeService,
+  type SubmittedSecret,
+} from './email-change.service';
+import {
+  EMAIL_CHANGE_BUCKET,
+  PROFILE_READ_BUCKET,
+  PROFILE_WRITE_BUCKET,
+  UserThrottle,
+} from './guards/user-throttle.guard';
+import { normalizePhoto, type PhotoRejection } from './photo/photo-processor';
+import { PHOTO_FIELD, readPhotoUpload } from './photo/photo-upload';
+import { UserPhotoService } from './user-photo.service';
 import { type ProfileChanges, UserUpdateService } from './user-update.service';
 import { UsersService } from './users.service';
 
@@ -82,12 +112,17 @@ export const PHOTO_CACHE_CONTROL = 'private, max-age=300';
  * `GET /users/{userId}`:       200 | 400 | 401 | 403 | 404 | 429 | 503.
  * `GET /users/{userId}/photo`: 200 (image/webp) | 400 | 401 | 403 | 404 | 429 | 503.
  *
- * `PATCH /users/{userId}`:     200 | 400 | 401 | 403 | 404 | 409 | 503 (update doc 1.3.1).
+ * `PATCH /users/{userId}`:     200 | 400 | 401 | 403 | 404 | 409 | 429 | 503 (update doc 1.3.1).
+ * `POST …/email-change` (+ `/resend`): 202 | 400 | 401 | 403 | 409 | 429 | 503 (update doc 1.3.2).
+ * `POST …/email-change/confirm`: 200 | 400 | 401 | 403 | 409 | 429 | 503 (update doc 1.3.3).
+ * `PUT /users/{userId}/photo`: 200 | 400 | 401 | 403 | 404 | 409 | 413 | 415 | 429 | 503 (1.3.4).
+ * `DELETE /users/{userId}/photo`: 204 | 400 | 401 | 403 | 404 | 409 | 429 | 503 (1.3.5).
  *
- * `ProfileThrottleGuard` on both GETs: they share one per-user READ budget (self / foreign). A
+ * `@UserThrottle(PROFILE_READ_BUCKET)` on both GETs: they share one per-user READ budget (self / foreign). A
  * route guard runs after every global guard, so it sees `request.user` and only counts callers that
  * passed `users@read`; it runs before the param pipe, so a 400 still costs one request.
- * It is per method, not on the class, so writes never spend the read budget (their own limit: Step A11).
+ * It is per method, not on the class, so writes never spend the read budget: PATCH + photo writes share
+ * PROFILE_WRITE_BUCKET (30/h), email-change initiate + resend share EMAIL_CHANGE_BUCKET (5/h).
  */
 @ApiTags('users')
 @ApiCookieAuth(ACCESS_TOKEN_COOKIE)
@@ -113,6 +148,8 @@ export class UsersController {
     private readonly config: ConfigService,
     private readonly storage: StorageAdapter,
     private readonly userUpdate: UserUpdateService,
+    private readonly emailChange: EmailChangeService,
+    private readonly photos: UserPhotoService,
   ) {}
 
   /**
@@ -126,7 +163,7 @@ export class UsersController {
    */
   @Get(':userId')
   @RequirePermission('users', 'read')
-  @UseGuards(ProfileThrottleGuard)
+  @UserThrottle(PROFILE_READ_BUCKET)
   @ApiReadForbidden()
   @ApiReadTooManyRequests()
   @ApiOkResponse({ type: SafeProfileDto })
@@ -167,7 +204,7 @@ export class UsersController {
    */
   @Get(':userId/photo')
   @RequirePermission('users', 'read')
-  @UseGuards(ProfileThrottleGuard)
+  @UserThrottle(PROFILE_READ_BUCKET)
   @ApiReadForbidden()
   @ApiReadTooManyRequests()
   // `content` on the 200 only, NOT `@ApiProduces`: that sets the media type of every response
@@ -228,6 +265,8 @@ export class UsersController {
    */
   @Patch(':userId')
   @RequirePermission('users', 'update')
+  @UserThrottle(PROFILE_WRITE_BUCKET)
+  @ApiWriteTooManyRequests()
   @UseInterceptors(StrictJsonBodyInterceptor)
   @ApiOkResponse({ type: SafeProfileDto })
   @ApiBadRequestResponse({
@@ -327,6 +366,222 @@ export class UsersController {
   }
 
   /**
+   * `POST /users/{userId}/email-change` (update doc 1.3.2): 202 | 400 | 401 | 403 | 409 | 429 | 503.
+   *   PermissionGuard `users@update` → DTO (400) → Self only (403, before any lookup)
+   *   → lock user → current/taken email (409) → 60 s pause (429) → replace + insert → COMMIT
+   *   → message to the new address (SMTP failure → 503 with challengeId).
+   */
+  @Post(':userId/email-change')
+  @RequirePermission('users', 'update')
+  @UserThrottle(EMAIL_CHANGE_BUCKET)
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiAcceptedResponse({ type: EmailChangeAcceptedDto })
+  @ApiEmailChangeErrors()
+  @ApiConflictResponse({
+    type: ErrorResponseDto,
+    description:
+      'conflict: the new address is your current one or belongs to another user',
+  })
+  async startEmailChange(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param() { userId }: UserIdParamDto,
+    @Body() body: StartEmailChangeDto,
+  ): Promise<EmailChangeAcceptedDto> {
+    this.assertSelf(actor, userId, 'startEmailChange');
+    return this.emailChange.start(actor.userId, body.newEmail);
+  }
+
+  /** `POST /users/{userId}/email-change/resend` (update doc 1.3.2 "Resend logic"). Same answers. */
+  @Post(':userId/email-change/resend')
+  @RequirePermission('users', 'update')
+  @UserThrottle(EMAIL_CHANGE_BUCKET)
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiAcceptedResponse({ type: EmailChangeAcceptedDto })
+  @ApiEmailChangeErrors()
+  @ApiConflictResponse({
+    type: ErrorResponseDto,
+    description:
+      'conflict: the challenge was cancelled by an administrator or lost an email conflict',
+  })
+  async resendEmailChange(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param() { userId }: UserIdParamDto,
+    @Body() body: ResendEmailChangeDto,
+  ): Promise<EmailChangeAcceptedDto> {
+    this.assertSelf(actor, userId, 'resendEmailChange');
+    return this.emailChange.resend(
+      actor.userId,
+      body.challengeId.toLowerCase(),
+    );
+  }
+
+  /**
+   * `POST /users/{userId}/email-change/confirm` (update doc 1.3.3): 200 | 400 | 401 | 403 | 409 | 429 | 503.
+   * The session cookie AND the secret: the challenge proves the mailbox, the session proves the user.
+   */
+  @Post(':userId/email-change/confirm')
+  @RequirePermission('users', 'update')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({ type: SafeProfileDto })
+  @ApiEmailChangeErrors()
+  @ApiConflictResponse({
+    type: ErrorResponseDto,
+    description:
+      'conflict: the address was taken by another user first (the challenge is now consumed), ' +
+      'or an administrator changed the email directly',
+  })
+  async confirmEmailChange(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param() { userId }: UserIdParamDto,
+    @Body() body: ConfirmEmailChangeDto,
+  ): Promise<SafeProfileDto> {
+    this.assertSelf(actor, userId, 'confirmEmailChange');
+    const row = await this.emailChange.confirm(
+      actor.userId,
+      toSubmittedSecret(body),
+    );
+    return toSafeProfile(row, this.config.get('PUBLIC_API_BASE_URL'));
+  }
+
+  /**
+   * `PUT /users/{userId}/photo` (update doc 1.3.4): 200 | 400 | 401 | 403 | 404 | 409 | 413 | 415 | 503.
+   *   PermissionGuard `users@update` → param (400) → ownership: foreign id needs `update_any` (403)
+   *   → multipart: one `file` part ≤ 5 MiB (415 / 413 / 400) — read only AFTER the 403, so a caller
+   *     without permission never makes us read 5 MiB
+   *   → signature + MIME (415) → decode / limits / re-encode (400)
+   *   → not a UUID → 404 → UserPhotoService: pre-check (404/409) → write object (503) → swap (404/409).
+   * Everything that depends only on the request is checked before the database is touched.
+   */
+  @Put(':userId/photo')
+  @RequirePermission('users', 'update')
+  @UserThrottle(PROFILE_WRITE_BUCKET)
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: [PHOTO_FIELD],
+      properties: {
+        [PHOTO_FIELD]: {
+          type: 'string',
+          format: 'binary',
+          description:
+            'One JPEG, PNG or WebP, ≤ 5 MiB, 64–4096 px per side, not animated. Re-encoded to WebP ' +
+            '(fits 1024×1024, all metadata removed). No other multipart fields.',
+        },
+      },
+    },
+  })
+  @ApiOkResponse({ type: SafeProfileDto })
+  @ApiPhotoWriteErrors()
+  @ApiBadRequestResponse({
+    type: ErrorResponseDto,
+    description:
+      'bad_request: invalid userId; not exactly one `file` part, or extra fields; a damaged, ' +
+      'animated, too small or too large image, or one that cannot fit 2 MiB as WebP',
+  })
+  @ApiPayloadTooLargeResponse({
+    type: ErrorResponseDto,
+    description: 'payload_too_large: the file is over 5 MiB',
+  })
+  @ApiUnsupportedMediaTypeResponse({
+    type: ErrorResponseDto,
+    description:
+      'unsupported_media_type: not multipart/form-data, not JPEG/PNG/WebP by content, or the ' +
+      "declared type doesn't match the content",
+  })
+  @ApiServiceUnavailableResponse({
+    type: ErrorResponseDto,
+    description:
+      'authorization_unavailable, or service_unavailable: the photo storage failed (profile unchanged)',
+  })
+  async uploadPhoto(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param() { userId }: UserIdParamDto,
+    @Req() request: FastifyRequest,
+  ): Promise<SafeProfileDto> {
+    await this.assertMayEditPhoto(actor, userId, 'uploadPhoto');
+
+    const upload = await readPhotoUpload(request);
+    const photo = await normalizePhoto(upload.bytes, upload.declaredMime);
+    if (!photo.ok) {
+      this.logger.log(
+        `users.photo.rejected actorUserId=${actor.userId} targetUserId=${userId} reason=${photo.reason}`,
+      );
+      throw photoRejected(photo.reason);
+    }
+    if (!isUUID(userId)) throw userNotFound();
+
+    const { row, replaced } = await this.photos.replace(userId, photo.webp);
+    // Doc 1.5: the event and who, never the bytes, the name, the metadata or the object key.
+    this.logger.log(
+      `users.photo.${replaced ? 'replaced' : 'uploaded'} actorUserId=${actor.userId} targetUserId=${userId}`,
+    );
+    return toSafeProfile(row, this.config.get('PUBLIC_API_BASE_URL'));
+  }
+
+  /**
+   * `DELETE /users/{userId}/photo` (update doc 1.3.5): 204 | 400 | 401 | 403 | 404 | 409 | 503.
+   * No photo → 204 without a write. A photo → `photo_key = null` + a cleanup job → 204.
+   */
+  @Delete(':userId/photo')
+  @RequirePermission('users', 'update')
+  @UserThrottle(PROFILE_WRITE_BUCKET)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiNoContentResponse({
+    description: 'The photo is gone (or there was none)',
+  })
+  @ApiPhotoWriteErrors()
+  async clearPhoto(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param() { userId }: UserIdParamDto,
+  ): Promise<void> {
+    await this.assertMayEditPhoto(actor, userId, 'clearPhoto');
+    if (!isUUID(userId)) throw userNotFound();
+
+    if (await this.photos.clear(userId)) {
+      this.logger.log(
+        `users.photo.cleared actorUserId=${actor.userId} targetUserId=${userId}`,
+      );
+    }
+  }
+
+  /** Own photo: `users@update` (already checked). Someone else's: also `users@update_any`, before any lookup. */
+  private assertMayEditPhoto(
+    actor: AuthenticatedUser,
+    userId: string,
+    handler: 'uploadPhoto' | 'clearPhoto',
+  ): Promise<void> {
+    return this.ownership.assertOwnerOrAny({
+      actorUserId: actor.userId,
+      ownerUserId: userId,
+      permission: 'users',
+      anyAction: 'update_any',
+      op: `${UsersController.name}.${handler}`,
+    });
+  }
+
+  /**
+   * Self-only routes (update doc 1.3.2 step 2): someone else's id → 403 BEFORE any lookup, whatever
+   * the caller's permissions. No `*_any` exists here on purpose: an admin changes an email directly
+   * with PATCH. Same code and message as every other 403, so the client can't tell which check refused.
+   */
+  private assertSelf(
+    actor: AuthenticatedUser,
+    userId: string,
+    handler: string,
+  ): void {
+    if (actor.userId === userId) return;
+    this.logger.warn(
+      `ownership.denied actorUserId=${actor.userId} op=${UsersController.name}.${handler} reason=self_only`,
+    );
+    throw new ApiException(
+      HttpStatus.FORBIDDEN,
+      'permission_denied',
+      'Access to this resource is denied',
+    );
+  }
+
+  /**
    * `users.update actorUserId=… targetUserId=… fields=displayName result=…` (update doc 1.5):
    * field NAMES only, never the old or new values. Only reached after ownership passed, and the id
    * already matched `[A-Za-z0-9_-]{1,128}`, so it cannot inject `key=value` pairs or newlines.
@@ -360,7 +615,7 @@ export class UsersController {
     result: ReadResult,
     startedAt: number,
   ): void {
-    // Compared as sent, like OwnershipService and ProfileThrottleGuard: `ABC…` is foreign for `abc…`.
+    // Compared as sent, like OwnershipService and UserThrottleGuard: `ABC…` is foreign for `abc…`.
     const scope = actorUserId === targetUserId ? 'self' : 'foreign';
     // Own successes are routine (every page view loads the own avatar): logging them is noise.
     // An own 404 is not routine, so it is still logged.
@@ -437,6 +692,111 @@ export class UsersController {
   }
 }
 
+const userNotFound = () =>
+  new ApiException(HttpStatus.NOT_FOUND, 'not_found', 'User not found');
+
+/** Doc 1.4: an unsupported container → 415; damaged, animated, wrong size, too big as WebP → 400. */
+function photoRejected(reason: PhotoRejection): ApiException {
+  if (reason === 'unsupported_type') {
+    return new ApiException(
+      HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+      'unsupported_media_type',
+      'Only JPEG, PNG and WebP images are accepted',
+    );
+  }
+  const messages: Record<
+    Exclude<PhotoRejection, 'unsupported_type'>,
+    string
+  > = {
+    invalid_image: 'The image could not be decoded',
+    animated: 'Animated images are not accepted',
+    bad_dimensions: 'The image must be 64 to 4096 pixels on each side',
+    output_too_large: 'The image is too complex to store',
+  };
+  return new ApiException(
+    HttpStatus.BAD_REQUEST,
+    'bad_request',
+    messages[reason],
+  );
+}
+
+/** The error answers both photo writes share. */
+function ApiPhotoWriteErrors() {
+  return applyDecorators(
+    ApiForbiddenResponse({
+      type: ErrorResponseDto,
+      description:
+        "permission_denied: no users@update, or someone else's id without users@update_any",
+    }),
+    ApiNotFoundResponse({
+      type: ErrorResponseDto,
+      description:
+        'not_found: no such user (only for callers allowed to edit it)',
+    }),
+    ApiConflictResponse({
+      type: ErrorResponseDto,
+      description: 'conflict: the account is pending, deleting or deleted',
+    }),
+    ApiWriteTooManyRequests(),
+  );
+}
+
+/** 429 of PATCH + photo PUT/DELETE: one shared per-user budget (update doc 1.6). */
+function ApiWriteTooManyRequests() {
+  return ApiTooManyRequestsResponse({
+    type: ErrorResponseDto,
+    description:
+      'rate_limit_exceeded: too many profile changes (PATCH + photo uploads/removals) by this ' +
+      'user in the last hour; see Retry-After',
+  });
+}
+
+/** The DTO guarantees exactly one variant; the token's shape is validated (`uuid.43 chars`). */
+function toSubmittedSecret(dto: ConfirmEmailChangeDto): SubmittedSecret {
+  if (dto.token !== undefined) {
+    const [challengeId, secret] = dto.token.split('.');
+    return {
+      challengeId: challengeId.toLowerCase(),
+      method: ChallengeMethod.MagicLink,
+      secret,
+    };
+  }
+  return {
+    challengeId: dto.challengeId!.toLowerCase(),
+    method: ChallengeMethod.Otp,
+    secret: dto.code!,
+  };
+}
+
+/** The error answers the three email-change routes share. */
+function ApiEmailChangeErrors() {
+  return applyDecorators(
+    ApiBadRequestResponse({
+      type: ErrorResponseDto,
+      description:
+        'bad_request: invalid userId or body; a challenge that is unknown, replaced, already ' +
+        'confirmed, cancelled by blocking, expired, or a wrong code/link',
+    }),
+    ApiForbiddenResponse({
+      type: ErrorResponseDto,
+      description:
+        "permission_denied: no users@update, or someone else's id (Self only, even for admins)",
+    }),
+    ApiTooManyRequestsResponse({
+      type: ErrorResponseDto,
+      description:
+        'rate_limit_exceeded: a message was sent less than 60 s ago, the code was entered ' +
+        'wrongly five times, or too many messages this hour; see Retry-After',
+    }),
+    ApiServiceUnavailableResponse({
+      type: ErrorResponseDto,
+      description:
+        'authorization_unavailable, or service_unavailable: SMTP rejected the message after the ' +
+        'challenge was saved (the body then carries confirmationRequired, method, challengeId)',
+    }),
+  );
+}
+
 /** 403 of the read routes (moved off the class: PATCH documents its own pair). */
 function ApiReadForbidden() {
   return ApiForbiddenResponse({
@@ -446,7 +806,7 @@ function ApiReadForbidden() {
   });
 }
 
-/** 429 of the read routes, from ProfileThrottleGuard. */
+/** 429 of the read routes, from UserThrottleGuard (PROFILE_READ_BUCKET). */
 function ApiReadTooManyRequests() {
   return ApiTooManyRequestsResponse({
     type: ErrorResponseDto,

@@ -3,6 +3,8 @@ import { Readable } from 'node:stream';
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
   NoSuchBucket,
   NoSuchKey,
   type S3Client,
@@ -195,6 +197,101 @@ describe('S3StorageAdapter', () => {
       expect(logs).toEqual([
         'storage.error driver=s3 op=delete code=AccessDenied',
       ]);
+    });
+  });
+  describe('write', () => {
+    it('PutObject with the bucket, key, bytes, content type and length → written', async () => {
+      send.mockResolvedValue({});
+      const bytes = Buffer.from('webp-bytes');
+
+      await expect(adapter.write(KEY, bytes, 'image/webp')).resolves.toEqual({
+        status: 'written',
+      });
+
+      const command = send.mock.calls[0][0] as PutObjectCommand;
+      expect(command).toBeInstanceOf(PutObjectCommand);
+      expect(command.input).toEqual({
+        Bucket: BUCKET,
+        Key: KEY,
+        Body: bytes,
+        ContentType: 'image/webp',
+        ContentLength: bytes.length,
+      });
+    });
+
+    it('an SDK error → unavailable, the error NAME logged, nothing that names the object', async () => {
+      send.mockRejectedValue(s3Error('AccessDenied', 403));
+
+      await expect(
+        adapter.write(KEY, Buffer.from('x'), 'image/webp'),
+      ).resolves.toEqual({
+        status: 'unavailable',
+      });
+      expect(logs).toEqual([
+        'storage.error driver=s3 op=write code=AccessDenied',
+      ]);
+      expectNoSecretsLogged();
+    });
+  });
+
+  describe('listOlderThan', () => {
+    const OLD = new Date('2026-01-01T00:00:00Z');
+    const NEW = new Date('2026-06-01T00:00:00Z');
+    const CUTOFF = new Date('2026-03-01T00:00:00Z');
+
+    it('pages through ListObjectsV2 and keeps only keys modified before the cutoff', async () => {
+      send
+        .mockResolvedValueOnce({
+          Contents: [
+            { Key: 'photos/a.webp', LastModified: OLD },
+            { Key: 'photos/b.webp', LastModified: NEW },
+          ],
+          IsTruncated: true,
+          NextContinuationToken: 'page-2',
+        })
+        .mockResolvedValueOnce({
+          Contents: [{ Key: 'photos/c.webp', LastModified: OLD }],
+          IsTruncated: false,
+        });
+
+      await expect(adapter.listOlderThan('photos/', CUTOFF)).resolves.toEqual({
+        status: 'listed',
+        keys: ['photos/a.webp', 'photos/c.webp'],
+      });
+      const [first, second] = send.mock.calls.map(
+        (c) => c[0] as ListObjectsV2Command,
+      );
+      expect(first.input).toEqual({
+        Bucket: BUCKET,
+        Prefix: 'photos/',
+        ContinuationToken: undefined,
+      });
+      expect(second.input.ContinuationToken).toBe('page-2');
+    });
+
+    it('an empty bucket → listed, no keys', async () => {
+      send.mockResolvedValue({ IsTruncated: false });
+
+      await expect(adapter.listOlderThan('photos/', CUTOFF)).resolves.toEqual({
+        status: 'listed',
+        keys: [],
+      });
+    });
+
+    it('an SDK error → unavailable', async () => {
+      send.mockRejectedValue(s3Error('NoSuchBucket', 404));
+
+      await expect(adapter.listOlderThan('photos/', CUTOFF)).resolves.toEqual({
+        status: 'unavailable',
+      });
+      expectNoSecretsLogged();
+    });
+
+    it('a prefix that is not a folder → unavailable without a call', async () => {
+      await expect(adapter.listOlderThan('photos', CUTOFF)).resolves.toEqual({
+        status: 'unavailable',
+      });
+      expect(send).not.toHaveBeenCalled();
     });
   });
 });

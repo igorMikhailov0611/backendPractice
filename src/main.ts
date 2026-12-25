@@ -15,6 +15,7 @@ import { ConfigService } from '@/core/config/config.service';
 import { parseTrustedOrigins } from '@/core/config/config.validation';
 import { setupApiDocs } from '@/core/docs/api-docs';
 import { FASTIFY_MAX_PARAM_LENGTH } from '@/core/http/fastify.constants';
+import { registerMultipart } from '@/core/http/multipart';
 import { AppLogger } from '@/core/logging/app-logger';
 import { registerRequestContext } from '@/core/logging/request-context';
 
@@ -46,14 +47,23 @@ async function bootstrap() {
 
   // Exact origins only: `*` is not allowed together with credentials (mentor 1.3.3).
   // X-CSRF-Protection must be allowed, or the preflight blocks every cross-origin POST.
+  // Idempotency-Key / Deletion-Receipt: request headers of the user-deletion endpoints (deletion plan).
   app.enableCors({
     origin: parseTrustedOrigins(configService.get('TRUSTED_ORIGINS')),
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
-    allowedHeaders: ['Content-Type', 'X-CSRF-Protection'],
+    allowedHeaders: [
+      'Content-Type',
+      'X-CSRF-Protection',
+      'Idempotency-Key',
+      'Deletion-Receipt',
+    ],
     credentials: true,
     preflightContinue: false,
     optionsSuccessStatus: 204,
   });
+
+  // multipart/form-data for PUT /users/{id}/photo. Parses nothing until a handler asks for parts.
+  await registerMultipart(app);
 
   await app.register(fastifyCookie, {
     secret: configService.get('COOKIE_SECRET'),
