@@ -31,6 +31,26 @@ compared without conversion, absolute `photoUrl` from `PUBLIC_API_BASE_URL`, per
 key without object → 503). The reconciled decisions are in
 [docs/user_viewing_feature_implementation_plan.md](../docs/user_viewing_feature_implementation_plan.md).
 
+**Exception — user update:** for `PATCH /users/{userId}`, `/users/{userId}/email-change` (+ `/resend`, `/confirm`),
+`PUT`/`DELETE /users/{userId}/photo`, `email_change_challenges` and `storage_cleanup_jobs`, the mentor's
+[docs/user_update_requirements.md](../docs/user_update_requirements.md) wins over the spec (Self email only via a
+challenge, direct email/status need `users@update_any` even for self, `active`↔`blocked` only, blocking keeps an active
+`rbac@manage` holder, separate `EMAIL_CHANGE_HMAC_KEY`, re-encoded WebP photo + cleanup jobs). The reconciled decisions
+are in [docs/user_update_feature_implementation_plan.md](../docs/user_update_feature_implementation_plan.md).
+
+**Exception — user deletion:** for `/users/{userId}/deletion-challenge` (+ `/resend`), `/deletion-confirm`,
+`DELETE /users/{userId}`, `/deletion-status`, `deletion_challenges`, `deletion_jobs`, the erasers and the worker, the
+mentor's [docs/user_deletion_requirements.md](../docs/user_deletion_requirements.md) wins over the spec (required
+`Idempotency-Key` = `jobId`, Self confirms by email, admin `DELETE` on own id → 403 `self_confirmation_required`,
+`Deletion-Receipt` status branch, roles dropped on acceptance, anonymized row kept). The reconciled decisions are in
+[docs/user_deletion_feature_implementation_plan.md](../docs/user_deletion_feature_implementation_plan.md).
+
+**Exception — user listing:** for `GET /admin/users` and its indexes, the mentor's
+[docs/user_listing_requirements.md](../docs/user_listing_requirements.md) wins over the spec (`searchBy` + literal
+prefix instead of substring `search`, server-only `snapshotAt` in a signed `kid`/TTL/`queryTag` cursor, `limit` 1–100,
+no `totalCount`). The reconciled decisions are in
+[docs/user_listing_feature_implementation_plan.md](../docs/user_listing_feature_implementation_plan.md).
+
 ## Who you are working with
 
 The developer is an experienced **frontend** developer learning backend to become fullstack. This is a

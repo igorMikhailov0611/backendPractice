@@ -20,6 +20,7 @@ const validEnv = {
   JWT_ACCESS_SECRET: 'a'.repeat(32),
   JWT_REFRESH_SECRET: 'r'.repeat(32),
   AUDIT_EMAIL_HMAC_KEY: 'e'.repeat(32),
+  EMAIL_CHANGE_HMAC_KEY: 'm'.repeat(32),
   JWT_ISSUER: 'backend-practice-api',
   JWT_AUDIENCE: 'backend-practice-web',
   SMTP_HOST: 'localhost',
@@ -145,7 +146,7 @@ describe('configValidationSchema', () => {
   });
 
   describe('distinct crypto keys (mentor 1.1: a shared key is forbidden)', () => {
-    it('accepts four different keys', () => {
+    it('accepts five different keys', () => {
       expect(validate().error).toBeUndefined();
     });
 
@@ -154,6 +155,10 @@ describe('configValidationSchema', () => {
       ['JWT_ACCESS_SECRET', 'LOGIN_CHALLENGE_HMAC_KEY'],
       ['JWT_REFRESH_SECRET', 'AUDIT_EMAIL_HMAC_KEY'],
       ['LOGIN_CHALLENGE_HMAC_KEY', 'AUDIT_EMAIL_HMAC_KEY'],
+      // update doc 1.1: the email-change key stays separate from JWT, registration and login keys
+      ['LOGIN_CHALLENGE_HMAC_KEY', 'EMAIL_CHANGE_HMAC_KEY'],
+      ['JWT_ACCESS_SECRET', 'EMAIL_CHANGE_HMAC_KEY'],
+      ['AUDIT_EMAIL_HMAC_KEY', 'EMAIL_CHANGE_HMAC_KEY'],
     ])('rejects %s equal to %s, naming both keys', (first, second) => {
       const shared = 's'.repeat(40);
       const message = validate({ [first]: shared, [second]: shared }).error
@@ -298,6 +303,58 @@ describe('configValidationSchema', () => {
         }
       },
     );
+  });
+
+  describe('user update keys (update doc 1.1, 1.6)', () => {
+    it('apply defaults: otp, 30 writes/h, 5 messages/h, jobs on', () => {
+      expect(validate().value).toMatchObject({
+        EMAIL_CHANGE_METHOD: 'otp',
+        PROFILE_WRITE_RATE_LIMIT: 30,
+        EMAIL_CHANGE_RATE_LIMIT: 5,
+        JOBS_ENABLED: true,
+      });
+    });
+
+    it.each([
+      [undefined, 'missing'],
+      ['', 'empty'],
+      ['m'.repeat(31), '31 bytes'],
+    ])('rejects EMAIL_CHANGE_HMAC_KEY %p (%s)', (key) => {
+      expect(errorPaths({ EMAIL_CHANGE_HMAC_KEY: key })).toEqual([
+        'EMAIL_CHANGE_HMAC_KEY',
+      ]);
+    });
+
+    it('explains a short key without echoing it', () => {
+      const message = validate({ EMAIL_CHANGE_HMAC_KEY: 'm'.repeat(31) }).error
+        ?.message;
+
+      expect(message).toContain('must be at least 32 bytes (got 31)');
+      expect(message).not.toContain('m'.repeat(31));
+    });
+
+    it('accepts magic_link and rejects an unknown method', () => {
+      expect(errorPaths({ EMAIL_CHANGE_METHOD: 'magic_link' })).toBeUndefined();
+      expect(errorPaths({ EMAIL_CHANGE_METHOD: 'sms' })).toEqual([
+        'EMAIL_CHANGE_METHOD',
+      ]);
+    });
+
+    it.each(['PROFILE_WRITE_RATE_LIMIT', 'EMAIL_CHANGE_RATE_LIMIT'])(
+      'converts %s from a string and rejects 0, a negative and a fraction',
+      (key) => {
+        expect(validate({ [key]: '7' }).value).toMatchObject({ [key]: 7 });
+        for (const bad of ['0', '-1', '1.5', 'many']) {
+          expect(errorPaths({ [key]: bad })).toEqual([key]);
+        }
+      },
+    );
+
+    it("reads JOBS_ENABLED='false' as a boolean (e2e turns the workers off)", () => {
+      expect(
+        (validate({ JOBS_ENABLED: 'false' }).value as Config).JOBS_ENABLED,
+      ).toBe(false);
+    });
   });
 
   describe('STORAGE_LOCAL_ROOT (viewing plan "Storage boundary")', () => {

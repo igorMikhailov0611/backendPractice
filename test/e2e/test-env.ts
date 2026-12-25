@@ -25,6 +25,9 @@ process.env.POSTGRES_MIGRATIONS_RUN = 'true';
 process.env.THROTTLE_GLOBAL_LIMIT = '1000';
 process.env.REGISTRATION_RATE_LIMIT = '1000';
 process.env.AUTH_RATE_LIMIT = '1000';
+// Per-user write budgets (hourly): lowered only by users-rate-limit.e2e-spec.ts, via overrideConfig.
+process.env.PROFILE_WRITE_RATE_LIMIT = '1000';
+process.env.EMAIL_CHANGE_RATE_LIMIT = '1000';
 
 // A fixed allowlist, independent of the developer's .env, for the CSRF tests.
 process.env.TRUSTED_ORIGINS = 'https://app.e2e.test';
@@ -46,3 +49,7 @@ process.env.STORAGE_LOCAL_ROOT = join(tmpdir(), 'backend-practice-e2e-storage');
 // The HTTP e2e tests write photos as files under the root above, so the app must use the local driver
 // whatever the developer's .env says. The S3 driver is tested on its own: storage-s3.e2e-spec.ts.
 process.env.STORAGE_DRIVER = 'local';
+
+// Background workers never run on their own timer in e2e: tests call `worker.tick()` directly,
+// so a job cannot be picked up halfway through an assertion.
+process.env.JOBS_ENABLED = 'false';

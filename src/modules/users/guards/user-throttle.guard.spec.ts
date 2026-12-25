@@ -1,42 +1,58 @@
 import type { ExecutionContext } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { ThrottlerStorageService } from '@nestjs/throttler';
 
 import { ConfigService } from '@/core/config/config.service';
 import { ApiException } from '@/core/http/api-exception';
 
 import {
-  PROFILE_THROTTLE_TTL_MS,
-  ProfileThrottleGuard,
-} from './profile-throttle.guard';
+  EMAIL_CHANGE_BUCKET,
+  PROFILE_READ_BUCKET,
+  PROFILE_WRITE_BUCKET,
+  USER_THROTTLE_KEY,
+  type UserThrottleBucket,
+  UserThrottleGuard,
+} from './user-throttle.guard';
+
+const PROFILE_THROTTLE_TTL_MS = PROFILE_READ_BUCKET.ttlMs;
 
 const ME = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const OTHER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
 class UsersController {}
-/** Only its `.name` is read, for the log line. */
-function getById() {}
+
+/** A fake handler carrying `@UserThrottle(bucket)` metadata, as the decorator would put it. */
+const handlerWith = (bucket?: UserThrottleBucket) => {
+  const handler = function getById() {};
+  if (bucket) Reflect.defineMetadata(USER_THROTTLE_KEY, bucket, handler);
+  return handler;
+};
+const READ_HANDLER = handlerWith(PROFILE_READ_BUCKET);
 
 /** A request as the guard sees it: after AccessTokenGuard (user), before the pipe (raw param). */
 const contextFor = (
   user: { userId: string } | undefined,
   userId: string,
+  handler: () => void = READ_HANDLER,
 ): ExecutionContext =>
   ({
     switchToHttp: () => ({ getRequest: () => ({ user, params: { userId } }) }),
     getClass: () => UsersController,
-    getHandler: () => getById,
+    getHandler: () => handler,
   }) as unknown as ExecutionContext;
 
 /**
  * Uses the REAL in-memory ThrottlerStorageService (not a mock), so the counting, the block and the
  * window reset are the library's actual behaviour. Fake timers move both setTimeout and Date.now.
  */
-describe('ProfileThrottleGuard', () => {
+describe('UserThrottleGuard', () => {
   let storage: ThrottlerStorageService;
-  let guard: ProfileThrottleGuard;
+  let guard: UserThrottleGuard;
   const limits = {
     PROFILE_RATE_LIMIT_SELF: '3',
     PROFILE_RATE_LIMIT_FOREIGN: '2',
+    PROFILE_WRITE_RATE_LIMIT: '2',
+    EMAIL_CHANGE_RATE_LIMIT: '1',
   };
 
   beforeEach(() => {
@@ -45,7 +61,7 @@ describe('ProfileThrottleGuard', () => {
     const config = {
       get: (key: keyof typeof limits) => limits[key],
     } as unknown as ConfigService;
-    guard = new ProfileThrottleGuard(storage, config);
+    guard = new UserThrottleGuard(storage, config, new Reflector());
   });
   afterEach(() => {
     storage.onApplicationShutdown();
@@ -147,6 +163,61 @@ describe('ProfileThrottleGuard', () => {
       } finally {
         limits.PROFILE_RATE_LIMIT_FOREIGN = '2';
       }
+    });
+  });
+
+  describe('single-limit buckets (update doc 1.6)', () => {
+    const hitWith = async (
+      handler: () => void,
+      actor: string,
+      target: string,
+    ) => {
+      try {
+        return await guard.canActivate(
+          contextFor({ userId: actor }, target, handler),
+        );
+      } catch (error) {
+        if (!(error instanceof ApiException)) throw error;
+        return {
+          status: error.getStatus(),
+          retryAfterSeconds: error.retryAfterSeconds,
+        };
+      }
+    };
+
+    it('profile_write: one budget for own and foreign ids; the 3rd write in the hour → 429, retry in 1 h', async () => {
+      const write = handlerWith(PROFILE_WRITE_BUCKET);
+
+      expect(await hitWith(write, ME, ME)).toBe(true);
+      expect(await hitWith(write, ME, OTHER)).toBe(true);
+      expect(await hitWith(write, ME, ME)).toEqual({
+        status: 429,
+        retryAfterSeconds: 3600,
+      });
+    });
+
+    it('writes and reads never share a budget', async () => {
+      const write = handlerWith(PROFILE_WRITE_BUCKET);
+      await hitWith(write, ME, ME);
+      await hitWith(write, ME, ME);
+
+      expect(await hit(ME, ME)).toBe(true);
+    });
+
+    it('email_change: its own budget (1 here); the window is one hour', async () => {
+      const email = handlerWith(EMAIL_CHANGE_BUCKET);
+      expect(await hitWith(email, ME, ME)).toBe(true);
+      expect(await hitWith(email, ME, ME)).toMatchObject({ status: 429 });
+
+      jest.advanceTimersByTime(EMAIL_CHANGE_BUCKET.ttlMs + 1);
+
+      expect(await hitWith(email, ME, ME)).toBe(true);
+    });
+
+    it('a route with the guard but no @UserThrottle bucket → fails CLOSED (plain Error)', async () => {
+      await expect(
+        guard.canActivate(contextFor({ userId: ME }, ME, handlerWith())),
+      ).rejects.not.toBeInstanceOf(ApiException);
     });
   });
 

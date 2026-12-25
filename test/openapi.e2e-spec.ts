@@ -140,6 +140,58 @@ describe('OpenAPI document matches route protection (e2e, Step 14)', () => {
     });
   });
 
+  describe('users write routes (update plan Step A11)', () => {
+    const responses = (id: string) =>
+      Object.keys(documented().get(id)!.responses);
+
+    it.each([
+      ['UsersController_update', ['200', '400', '404', '409', '429']],
+      ['UsersController_startEmailChange', ['202', '400', '409', '429']],
+      ['UsersController_resendEmailChange', ['202', '400', '409', '429']],
+      ['UsersController_confirmEmailChange', ['200', '400', '409', '429']],
+      [
+        'UsersController_uploadPhoto',
+        ['200', '400', '404', '409', '413', '415', '429'],
+      ],
+      ['UsersController_clearPhoto', ['204', '404', '409', '429']],
+    ])('%s documents %j', (id, statuses) => {
+      expect(responses(id)).toEqual(expect.arrayContaining(statuses));
+    });
+
+    it('the photo upload takes multipart/form-data with exactly one binary `file`', () => {
+      const body = documented().get('UsersController_uploadPhoto')!
+        .requestBody as { content: Record<string, { schema: unknown }> };
+
+      expect(Object.keys(body.content)).toEqual(['multipart/form-data']);
+      expect(body.content['multipart/form-data'].schema).toEqual(
+        expect.objectContaining({
+          type: 'object',
+          required: ['file'],
+          properties: {
+            file: expect.objectContaining({
+              type: 'string',
+              format: 'binary',
+            }) as unknown,
+          },
+        }),
+      );
+    });
+
+    it('the email-change 202 schema carries no address and no secret', () => {
+      const schema = document.components!.schemas!.EmailChangeAcceptedDto as {
+        properties: Record<string, unknown>;
+      };
+
+      expect(Object.keys(schema.properties).sort()).toEqual([
+        'challengeId',
+        'confirmationRequired',
+        'expiresInSeconds',
+        'method',
+        'resendAfterSeconds',
+      ]);
+    });
+  });
+
   it('the refresh route documents its own cookie, not the access one', () => {
     const refresh = documented().get('AuthController_refresh')!;
     expect(refresh.security).toEqual([{ refresh_token: [] }]);

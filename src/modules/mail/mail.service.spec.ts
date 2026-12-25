@@ -80,6 +80,26 @@ describe('MailService', () => {
     });
   });
 
+  describe('sendEmailChangeOtp', () => {
+    it('sends the email-change code to the given (new) address', async () => {
+      await service.sendEmailChangeOtp('new@example.com', '314159');
+
+      expect(sent().to).toBe('new@example.com');
+      expect(sent().text).toContain('email change code: 314159');
+      expect(sent().text).toContain('10 minutes');
+    });
+  });
+
+  describe('sendEmailChangeMagicLink', () => {
+    it('puts challengeId.secret in the fragment of an /email-change/confirm link', async () => {
+      await service.sendEmailChangeMagicLink('new@example.com', 'ch-1.sec_RET');
+
+      expect(sent().text).toContain(
+        'http://localhost:4200/email-change/confirm#token=ch-1.sec_RET',
+      );
+    });
+  });
+
   describe('when SMTP fails', () => {
     const smtpError = Object.assign(
       new Error('550 mailbox a@example.com rejected, code 042137'),
