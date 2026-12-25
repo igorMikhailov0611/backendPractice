@@ -139,6 +139,20 @@ export interface Config {
   JOBS_ENABLED?: boolean;
 
   /**
+   * User deletion (user_deletion_requirements.md §1.1, §1.6)
+   */
+  /** How Self confirms deletion: a code or a link to the CURRENT address. The server picks it. */
+  DELETION_CONFIRMATION_METHOD?: 'otp' | 'magic_link';
+  /** HMAC key for deletion OTP / magic-link secrets (>= 32 bytes, differs from every other crypto key) */
+  DELETION_CHALLENGE_HMAC_KEY: string;
+  /** How long a claimed deletion job is held by one worker run before another may take it over */
+  DELETION_WORKER_LEASE_SECONDS?: number;
+  /** Max deletion-challenge messages (initiate + resend) per hour per AUTHENTICATED USER */
+  DELETION_CHALLENGE_RATE_LIMIT?: number;
+  /** Max GET /users/{id}/deletion-status requests per minute per IP (receipt guessing) */
+  DELETION_STATUS_RATE_LIMIT?: number;
+
+  /**
    * RBAC (rbac_requirements.md §1.1): the existing user who gets `admin` from the initial load.
    * Read only by the bootstrap, which runs only while the RBAC tables are empty. '' = skip it.
    */

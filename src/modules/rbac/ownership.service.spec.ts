@@ -64,6 +64,25 @@ describe('OwnershipService.assertOwnerOrAny', () => {
     );
   });
 
+  it('omitActorFromLog: the same 403, and the audit line has no actorUserId (deletion doc 1.5)', async () => {
+    rbac.authorize.mockResolvedValue({ allowed: false, version: 3 });
+
+    const error = await service
+      .assertAny({
+        actorUserId: ME,
+        permission: 'users',
+        anyAction: 'delete_any',
+        op: 'DeletionController.adminDelete',
+        omitActorFromLog: true,
+      })
+      .catch((e: unknown) => e);
+
+    expect((error as ApiException).code).toBe('permission_denied');
+    expect(logs).toEqual([
+      'ownership.denied op=DeletionController.adminDelete permission=users action=delete_any version=3',
+    ]);
+  });
+
   it('compares ids without conversion: the own id in UPPER case is "someone else"', async () => {
     rbac.authorize.mockResolvedValue({ allowed: false, version: 3 });
 

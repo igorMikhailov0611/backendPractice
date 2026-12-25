@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
-import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { MailModule } from '@/modules/mail/mail.module';
@@ -9,8 +8,8 @@ import { RouteDeclarationGuard } from '@/modules/rbac/guards/route-declaration.g
 import { RbacModule } from '@/modules/rbac/rbac.module';
 import { UsersModule } from '@/modules/users/users.module';
 
+import { AccessModule } from './access/access.module';
 import { AuthController } from './auth.controller';
-import { AuthCookies } from './auth-cookies.service';
 import { ChallengeSecrets } from './challenge-secrets.service';
 import { RegistrationChallenge } from './entities/registration-challenge.entity';
 import { LoginChallenge } from './entities/login-challenge.entity';
@@ -24,7 +23,6 @@ import { LoginService } from './login.service';
 import { PasswordHasher } from './password-hasher.service';
 import { RefreshService } from './refresh.service';
 import { RegistrationService } from './registration.service';
-import { TokenService } from './token.service';
 
 @Module({
   imports: [
@@ -33,9 +31,8 @@ import { TokenService } from './token.service';
       LoginFailure,
       LoginChallenge,
     ]),
-    // No module-wide defaults: every sign/verify passes its own secret, so the
-    // access key can never be used for a refresh token by accident.
-    JwtModule.register({}),
+    // TokenService, AuthCookies + ProtectedChain (the guards delegate to it): deletion plan B4.
+    AccessModule,
     UsersModule,
     MailModule,
     RbacModule,
@@ -45,8 +42,6 @@ import { TokenService } from './token.service';
     PasswordHasher,
     ChallengeSecrets,
     RegistrationService,
-    TokenService,
-    AuthCookies,
     LoginService,
     LoginConfirmationService,
     LoginResendService,

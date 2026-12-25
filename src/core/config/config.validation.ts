@@ -89,6 +89,7 @@ export const DISTINCT_SECRET_KEYS = [
   'LOGIN_CHALLENGE_HMAC_KEY',
   'AUDIT_EMAIL_HMAC_KEY',
   'EMAIL_CHANGE_HMAC_KEY',
+  'DELETION_CHALLENGE_HMAC_KEY',
 ] as const satisfies readonly (keyof Config)[];
 
 /**
@@ -292,6 +293,31 @@ export const configValidationSchema = Joi.object<Config>({
     .default(30),
   EMAIL_CHANGE_RATE_LIMIT: Joi.number().integer().min(1).optional().default(5),
   JOBS_ENABLED: Joi.boolean().optional().default(true),
+
+  /**
+   * User deletion (deletion doc §1.1, §1.6). Same shape as the update keys: the HMAC key has no
+   * default, the rest have the doc's values as defaults.
+   */
+  DELETION_CONFIRMATION_METHOD: Joi.string()
+    .valid('otp', 'magic_link')
+    .optional()
+    .default('otp'),
+  DELETION_CHALLENGE_HMAC_KEY: Joi.string().required().custom(minBytes(32)),
+  DELETION_WORKER_LEASE_SECONDS: Joi.number()
+    .integer()
+    .min(30)
+    .optional()
+    .default(300),
+  DELETION_CHALLENGE_RATE_LIMIT: Joi.number()
+    .integer()
+    .min(1)
+    .optional()
+    .default(5),
+  DELETION_STATUS_RATE_LIMIT: Joi.number()
+    .integer()
+    .min(1)
+    .optional()
+    .default(60),
 
   /**
    * RBAC initial load. A malformed id stops the boot (a typo must not silently skip the bootstrap);

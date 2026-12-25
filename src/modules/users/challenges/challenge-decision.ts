@@ -3,6 +3,7 @@ import {
   CHALLENGE_TTL_SECONDS,
   MAX_OTP_ATTEMPTS,
 } from '@/modules/auth/registration.constants';
+import { DeletionConsumedReason } from '@/modules/users/entities/deletion-challenge.entity';
 import { EmailChangeConsumedReason } from '@/modules/users/entities/email-change-challenge.entity';
 import { UserStatus } from '@/modules/users/entities/user.entity';
 
@@ -117,4 +118,18 @@ export const EMAIL_CHANGE_CONSUMED_STATUS: ConsumedStatusMap<EmailChangeConsumed
     [EmailChangeConsumedReason.AttemptsExhausted]: 429,
     [EmailChangeConsumedReason.AdminOverride]: 409,
     [EmailChangeConsumedReason.EmailConflict]: 409,
+  };
+
+/**
+ * Deletion doc 1.3.1 resend step 2 / 1.3.2 step 5: replaced / confirmed / user_inactive → 400,
+ * attempts_exhausted → 429, job_exists → 409 on resend. Confirm answers `job_exists` with 202 and the
+ * existing job instead, before consulting this map.
+ */
+export const DELETION_CONSUMED_STATUS: ConsumedStatusMap<DeletionConsumedReason> =
+  {
+    [DeletionConsumedReason.Confirmed]: 400,
+    [DeletionConsumedReason.Replaced]: 400,
+    [DeletionConsumedReason.UserInactive]: 400,
+    [DeletionConsumedReason.AttemptsExhausted]: 429,
+    [DeletionConsumedReason.JobExists]: 409,
   };

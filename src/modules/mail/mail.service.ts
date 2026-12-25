@@ -132,6 +132,40 @@ export class MailService {
     });
   }
 
+  /**
+   * Self deletion (deletion doc 1.3.1): sent to the CURRENT address. The code alone deletes nothing:
+   * confirm also needs the session cookie and the client's `Idempotency-Key`.
+   */
+  sendDeletionOtp(to: string, code: string): Promise<void> {
+    return this.send({
+      to,
+      subject: 'Confirm deleting your account',
+      text: [
+        `Your account deletion code: ${code}`,
+        '',
+        `It expires in ${TTL_MINUTES} minutes.`,
+        'Deletion is irreversible. If you did not ask to delete your account, change your password.',
+      ].join('\n'),
+    });
+  }
+
+  /** `token` is `<challengeId>.<secret>`, in the fragment: opening the link deletes nothing. */
+  sendDeletionMagicLink(to: string, token: string): Promise<void> {
+    const link = `${this.config.get('FRONTEND_BASE_URL')}/account/delete/confirm#token=${token}`;
+
+    return this.send({
+      to,
+      subject: 'Confirm deleting your account',
+      text: [
+        'Open this link while logged in to confirm deleting your account:',
+        link,
+        '',
+        `It expires in ${TTL_MINUTES} minutes and works once.`,
+        'Deletion is irreversible. If you did not ask to delete your account, change your password.',
+      ].join('\n'),
+    });
+  }
+
   private async send(mail: Mail): Promise<void> {
     try {
       await this.transport.sendMail({

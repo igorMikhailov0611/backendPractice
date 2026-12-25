@@ -21,6 +21,7 @@ import {
   EMAIL_CHANGE_CONSUMED_STATUS,
 } from './challenges/challenge-decision';
 import { EmailChangeHasher } from './challenges/email-change-hasher.service';
+import type { SubmittedSecret } from './challenges/submitted-secret';
 import type { EmailChangeAcceptedDto } from './dto/email-change.dto';
 import {
   EmailChangeChallenge,
@@ -33,12 +34,7 @@ import type { ProfileRow } from './users.service';
 /** A fixed identifier: savepoint names are SQL identifiers, never user input. */
 const EMAIL_UPDATE_SAVEPOINT = 'email_change_update';
 
-/** The submitted secret of a confirm, whatever body variant it came in. */
-export interface SubmittedSecret {
-  challengeId: string;
-  method: ChallengeMethod;
-  secret: string;
-}
+export type { SubmittedSecret } from './challenges/submitted-secret';
 
 /** What the locked confirm transaction COMMITTED. Turned into HTTP only after the commit. */
 type ConfirmOutcome =

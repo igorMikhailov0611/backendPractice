@@ -72,7 +72,7 @@ export async function resetDatabase(
   await dataSource.query(
     `TRUNCATE registration_challenges, login_challenges, login_failures, users,
        user_roles, grant_actions, grants, permission_actions, permissions, roles,
-       email_change_challenges, storage_cleanup_jobs
+       email_change_challenges, storage_cleanup_jobs, deletion_challenges, deletion_jobs
      RESTART IDENTITY CASCADE`,
   );
   await dataSource.query(

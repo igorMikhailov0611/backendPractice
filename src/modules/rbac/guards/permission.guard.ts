@@ -5,11 +5,14 @@ import {
   Injectable,
   Logger,
 } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import type { FastifyRequest } from 'fastify';
 
 import { ApiException } from '@/core/http/api-exception';
 import '@/modules/auth/types/authenticated-user';
 
+import { OMIT_ACTOR_FROM_LOGS_KEY } from '../decorators/omit-actor-from-logs.decorator';
+import type { PermissionPair } from '../decorators/require-permission.decorator';
 import { RbacService } from '../rbac.service';
 import '../types/route-access';
 
@@ -25,7 +28,10 @@ import '../types/route-access';
 export class PermissionGuard implements CanActivate {
   private readonly logger = new Logger(PermissionGuard.name);
 
-  constructor(private readonly rbac: RbacService) {}
+  constructor(
+    private readonly rbac: RbacService,
+    private readonly reflector: Reflector,
+  ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<FastifyRequest>();
@@ -44,53 +50,91 @@ export class PermissionGuard implements CanActivate {
     }
 
     const op = `${context.getClass().name}.${context.getHandler().name}`;
+    const log: PermissionLogOptions = {
+      omitActorFromLog:
+        this.reflector.getAllAndOverride<boolean>(OMIT_ACTOR_FROM_LOGS_KEY, [
+          context.getHandler(),
+          context.getClass(),
+        ]) === true,
+    };
 
     // Receipt route, header absent, no fallback pair: nothing could ever grant it → default-deny.
     // Checked BEFORE RBAC: no policy lookup for a request that cannot pass anyway.
     if (!access.required) {
-      return this.deny(userId, op, null, null, null);
+      denyPermission(this.logger, userId, op, null, null, null, log);
     }
 
     // The pair the ROUTE declared at startup, never a constant and never anything from the client.
-    const { permission, action } = access.required;
-    const { allowed, version } = await this.rbac.authorize(
+    await assertPermission(
+      this.rbac,
+      this.logger,
       userId,
-      permission,
-      action,
+      op,
+      access.required,
+      log,
     );
-
-    if (!allowed) {
-      return this.deny(userId, op, permission, action, version);
-    }
-
-    // Plan A7: only the critical operations (the RBAC admin API) are audited on success.
-    // Keyed on the declared permission, not the URL, so renaming a route can't drop the audit.
-    if (permission === 'rbac') {
-      this.logger.log(
-        `rbac.admitted actorUserId=${userId} op=${op} permission=${permission} action=${action} version=${version}`,
-      );
-    }
     return true;
   }
+}
 
-  /** 403 + the audit line (plan A7). `version` is null when no policy lookup was made. */
-  private deny(
-    userId: string,
-    op: string,
-    permission: string | null,
-    action: string | null,
-    version: number | null,
-  ): never {
-    this.logger.warn(
-      `rbac.denied actorUserId=${userId} op=${op} permission=${permission ?? '-'} action=${action ?? '-'} version=${version ?? '-'}`,
-    );
-    throw new ApiException(
-      HttpStatus.FORBIDDEN,
-      'permission_denied',
-      'Permission denied',
+/** How the RBAC audit lines are written; the decision never depends on it. */
+export interface PermissionLogOptions {
+  /** Deletion doc 1.5: leave `actorUserId=` out of the line (see `@OmitActorFromLogs`). */
+  omitActorFromLog?: boolean;
+}
+
+/**
+ * The RBAC step of the protected chain: `permission@action` for `userId`, or 403 `permission_denied`
+ * (503 `authorization_unavailable` propagates from RbacService). Shared with ProtectedChain, which runs
+ * the same chain inside a receipt route's handler (deletion plan B4), so both give the same answer
+ * and write the same `rbac.denied` / `rbac.admitted` lines.
+ */
+export async function assertPermission(
+  rbac: RbacService,
+  logger: Logger,
+  userId: string,
+  op: string,
+  required: PermissionPair,
+  log: PermissionLogOptions = {},
+): Promise<void> {
+  const { permission, action } = required;
+  const { allowed, version } = await rbac.authorize(userId, permission, action);
+
+  if (!allowed) {
+    denyPermission(logger, userId, op, permission, action, version, log);
+  }
+
+  // Plan A7: only the critical operations (the RBAC admin API) are audited on success.
+  // Keyed on the declared permission, not the URL, so renaming a route can't drop the audit.
+  if (permission === 'rbac') {
+    logger.log(
+      `rbac.admitted ${actorPart(userId, log)}op=${op} permission=${permission} action=${action} version=${version}`,
     );
   }
 }
+
+/** 403 + the audit line (plan A7). `version` is null when no policy lookup was made. */
+function denyPermission(
+  logger: Logger,
+  userId: string,
+  op: string,
+  permission: string | null,
+  action: string | null,
+  version: number | null,
+  log: PermissionLogOptions,
+): never {
+  logger.warn(
+    `rbac.denied ${actorPart(userId, log)}op=${op} permission=${permission ?? '-'} action=${action ?? '-'} version=${version ?? '-'}`,
+  );
+  throw new ApiException(
+    HttpStatus.FORBIDDEN,
+    'permission_denied',
+    'Permission denied',
+  );
+}
+
+const actorPart = (userId: string, log: PermissionLogOptions): string =>
+  log.omitActorFromLog ? '' : `actorUserId=${userId} `;
 
 const unavailable = (): ApiException =>
   new ApiException(

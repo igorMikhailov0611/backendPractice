@@ -73,6 +73,7 @@ describe('LoginService', () => {
     tokens.signPair.mockResolvedValue(PAIR);
     failures.isBlocked.mockResolvedValue(false);
     failures.emailHash.mockReturnValue(EMAIL_HASH);
+    users.findByEmail.mockResolvedValue(null);
 
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -169,6 +170,37 @@ describe('LoginService', () => {
       expect(logged()).toContain(`emailHash=${EMAIL_HASH}`);
     });
 
+    it.each([
+      [UserStatus.Deleting, true, 'user_inactive'],
+      [UserStatus.Deleting, false, 'wrong_password'],
+      [UserStatus.Deleted, false, 'wrong_password'],
+    ] as const)(
+      'a %s user (password ok: %s) → login.failed without userId or emailHash; status says why (deletion doc 1.5)',
+      async (status, passwordOk, reason) => {
+        users.findByEmail.mockResolvedValue(user(status));
+        hasher.verify.mockResolvedValue(passwordOk);
+
+        await failure();
+
+        expect(logged()).toContain(
+          `login.failed reason=${reason} status=${status}`,
+        );
+        expect(logged()).not.toContain('u1');
+        expect(logged()).not.toContain(EMAIL_HASH);
+      },
+    );
+
+    it('a blocked user keeps userId and emailHash (only deletion drops them)', async () => {
+      users.findByEmail.mockResolvedValue(user(UserStatus.Blocked));
+      hasher.verify.mockResolvedValue(true);
+
+      await failure();
+
+      expect(logged()).toContain(
+        `login.failed reason=user_inactive userId=u1 emailHash=${EMAIL_HASH} status=blocked`,
+      );
+    });
+
     it('(email, IP) limit → login.rate_limited with the email hash, not the email', async () => {
       failures.isBlocked.mockResolvedValue(true);
 
@@ -179,6 +211,31 @@ describe('LoginService', () => {
       );
       expect(logged()).not.toContain(dto.email);
     });
+
+    it.each([
+      [
+        'an account under deletion',
+        () => users.findByEmail.mockResolvedValue(user(UserStatus.Deleting)),
+      ],
+      [
+        'a failed lookup (privacy first)',
+        () => users.findByEmail.mockRejectedValue(new Error('db down')),
+      ],
+    ])(
+      '(email, IP) limit for %s → login.rate_limited without the email hash, still 429',
+      async (_name, arrange) => {
+        failures.isBlocked.mockResolvedValue(true);
+        arrange();
+
+        const error = await failure();
+
+        expect(error.getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
+        expect(warnSpy).toHaveBeenCalledWith(
+          'login.rate_limited limiter=email_ip',
+        );
+        expect(hasher.verify).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe('every failure is the same 401 invalid_credentials', () => {
@@ -223,6 +280,22 @@ describe('LoginService', () => {
         expect(tokens.signPair).not.toHaveBeenCalled();
       },
     );
+
+    it('anonymized row (password_hash null): 401, Argon2 runs once against the dummy hash', async () => {
+      users.findByEmail.mockResolvedValue({
+        ...user(UserStatus.Deleted),
+        passwordHash: null,
+      });
+      hasher.verify.mockResolvedValue(true);
+
+      expect((await failure()).code).toBe('invalid_credentials');
+      expect(hasher.verify).toHaveBeenCalledTimes(1);
+      expect(hasher.verify).toHaveBeenCalledWith(
+        '$argon2id$dummy',
+        dto.password,
+      );
+      expect(tokens.signPair).not.toHaveBeenCalled();
+    });
 
     it('the response body is identical for unknown email, wrong password and inactive user', async () => {
       users.findByEmail.mockResolvedValue(null);
@@ -277,15 +350,20 @@ describe('LoginService', () => {
       expect(failures.record).not.toHaveBeenCalled();
     });
 
-    it('blocked pair: 429 rate_limit_exceeded BEFORE any DB lookup or Argon2', async () => {
+    it('blocked pair: 429 rate_limit_exceeded BEFORE Argon2; the user lookup only shapes the log line', async () => {
       failures.isBlocked.mockResolvedValue(true);
 
       const error = await failure();
 
       expect(error.getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
       expect(error.code).toBe('rate_limit_exceeded');
-      expect(users.findByEmail).not.toHaveBeenCalled();
       expect(hasher.verify).not.toHaveBeenCalled();
+      // One lookup, AFTER the limiter decided (deletion doc 1.5: is the hash allowed in the line?).
+      expect(users.findByEmail).toHaveBeenCalledTimes(1);
+      expect(failures.isBlocked.mock.invocationCallOrder[0]).toBeLessThan(
+        users.findByEmail.mock.invocationCallOrder[0],
+      );
+      expect(failures.record).not.toHaveBeenCalled();
     });
 
     it('blocked pair: 429 even with the right password, and it is not recorded again', async () => {
@@ -430,6 +508,27 @@ describe('LoginService', () => {
       expect(challenges.save).not.toHaveBeenCalled();
       expect(mail.sendLoginOtp).not.toHaveBeenCalled();
     });
+
+    it.each([
+      [
+        UserStatus.Blocked,
+        'login.failed reason=user_inactive userId=u1 status=blocked',
+      ],
+      [
+        UserStatus.Deleting,
+        'login.failed reason=user_inactive status=deleting',
+      ],
+    ])(
+      'the race with a %s status → audit line from the LOCKED status',
+      async (status, line) => {
+        users.lockById.mockResolvedValue(user(status));
+        const log = jest.spyOn(Logger.prototype, 'log').mockImplementation();
+
+        await failure();
+
+        expect(log).toHaveBeenCalledWith(line);
+      },
+    );
 
     it('SMTP failure: 503 with attemptId + retryAfterSeconds, the attempt is kept, no secret', async () => {
       mail.sendLoginOtp.mockRejectedValue(new MailDeliveryError());

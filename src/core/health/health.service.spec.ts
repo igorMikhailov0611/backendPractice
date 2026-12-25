@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { HealthCheckService, TypeOrmHealthIndicator } from '@nestjs/terminus';
 
 import { HealthService } from './health.service';
+import { DeletionHealthIndicator } from './indicators/deletion.health';
 import { RbacHealthIndicator } from './indicators/rbac.health';
 
 describe('HealthService', () => {
@@ -10,6 +11,7 @@ describe('HealthService', () => {
   const healthCheckService = { check: jest.fn() };
   const db = { pingCheck: jest.fn() };
   const rbac = { routeDeclarations: jest.fn(), snapshot: jest.fn() };
+  const deletion = { erasers: jest.fn() };
 
   beforeEach(async () => {
     jest.resetAllMocks();
@@ -20,6 +22,7 @@ describe('HealthService', () => {
         { provide: HealthCheckService, useValue: healthCheckService },
         { provide: TypeOrmHealthIndicator, useValue: db },
         { provide: RbacHealthIndicator, useValue: rbac },
+        { provide: DeletionHealthIndicator, useValue: deletion },
       ],
     }).compile();
 
@@ -47,19 +50,21 @@ describe('HealthService', () => {
     expect(rbac.snapshot).not.toHaveBeenCalled();
   });
 
-  it('readiness runs the DB ping, route declarations and snapshot indicators', async () => {
+  it('readiness runs the DB ping, route declarations, snapshot and eraser indicators', async () => {
     healthCheckService.check.mockImplementation((checks: (() => unknown)[]) =>
       Promise.all(checks.map((c) => c())),
     );
     db.pingCheck.mockResolvedValue({ database: { status: 'up' } });
     rbac.routeDeclarations.mockReturnValue({});
     rbac.snapshot.mockResolvedValue({});
+    deletion.erasers.mockReturnValue({});
 
     await service.checkReadiness();
 
     expect(db.pingCheck).toHaveBeenCalledWith('database', { timeout: 1000 });
     expect(rbac.routeDeclarations).toHaveBeenCalledWith('route_declarations');
     expect(rbac.snapshot).toHaveBeenCalledWith('rbac_snapshot');
+    expect(deletion.erasers).toHaveBeenCalledWith('deletion_erasers');
   });
 
   it('readiness propagates the 503 Terminus throws when an indicator is down', async () => {

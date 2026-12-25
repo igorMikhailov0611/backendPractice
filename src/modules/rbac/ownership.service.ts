@@ -18,6 +18,12 @@ export interface OwnershipCheck {
   anyAction: string;
   /** `Class.handler`, for the audit line only. */
   op: string;
+  /**
+   * Leave `actorUserId` out of the `ownership.denied` line. For features whose audit rules forbid any
+   * identifier in their logs (deletion doc 1.5: "The log does not include … `actorUserId`"). The
+   * response is unchanged; `requestId` (added by AppLogger) still correlates the line.
+   */
+  omitActorFromLog?: boolean;
 }
 
 /**
@@ -72,8 +78,9 @@ export class OwnershipService {
 
     // Same style and level as `rbac.denied` in PermissionGuard. The target id stays out of the log
     // (plan A7), and the response says nothing about which pair was missing.
+    const actor = check.omitActorFromLog ? '' : `actorUserId=${actorUserId} `;
     this.logger.warn(
-      `ownership.denied actorUserId=${actorUserId} op=${op} permission=${permission} action=${anyAction} version=${version}`,
+      `ownership.denied ${actor}op=${op} permission=${permission} action=${anyAction} version=${version}`,
     );
     throw ownershipDenied();
   }

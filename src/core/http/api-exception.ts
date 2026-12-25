@@ -11,6 +11,8 @@ export const ERROR_CODES = [
   'permission_denied',
   'ownership_denied',
   'csrf_rejected',
+  // Deletion doc 1.3.3 step 3: admin DELETE on the own id; Self deletes only through the challenge.
+  'self_confirmation_required',
   'not_found',
   'conflict',
   'payload_too_large',

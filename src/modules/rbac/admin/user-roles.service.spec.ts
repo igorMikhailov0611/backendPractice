@@ -3,7 +3,7 @@ import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { ApiException } from '@/core/http/api-exception';
-import { User } from '@/modules/users/entities/user.entity';
+import { User, UserStatus } from '@/modules/users/entities/user.entity';
 
 import { Role } from '../entities/role.entity';
 import { UserRole } from '../entities/user-role.entity';
@@ -49,7 +49,7 @@ describe('UserRolesService', () => {
     countBy: jest.fn(),
     existsBy: jest.fn(),
   };
-  const users = { existsBy: jest.fn() };
+  const users = { existsBy: jest.fn(), findOne: jest.fn() };
   const writer = { bumpVersion: jest.fn(), assertAdminRemains: jest.fn() };
 
   const track =
@@ -82,6 +82,9 @@ describe('UserRolesService', () => {
       track('assertAdmin', undefined),
     );
     users.existsBy.mockImplementation(track('userExists', true));
+    users.findOne.mockImplementation(
+      track('userExists', { id: USER_ID, status: UserStatus.Active }),
+    );
     existingRoles(R1, R2);
     userRoles.delete.mockImplementation(track('deleteLinks', undefined));
     userRoles.insert.mockImplementation(track('insertLinks', undefined));
@@ -170,7 +173,7 @@ describe('UserRolesService', () => {
     });
 
     it('unknown user → 404, nothing written, audited with version=-', async () => {
-      users.existsBy.mockResolvedValue(false);
+      users.findOne.mockResolvedValue(null);
 
       await expect(
         failure(service.replace(ACTOR, USER_ID, { roleIds: [R1] })),
@@ -181,6 +184,32 @@ describe('UserRolesService', () => {
         `rbac.admin actorUserId=${ACTOR} op=replace entity=user_roles id=${USER_ID} version=- result=404`,
       ]);
     });
+
+    it.each([UserStatus.Deleting, UserStatus.Deleted])(
+      'a %s user → 409 conflict, nothing written (deletion doc "Dependencies")',
+      async (status) => {
+        users.findOne.mockResolvedValue({ id: USER_ID, status });
+
+        await expect(
+          failure(service.replace(ACTOR, USER_ID, { roleIds: [R1] })),
+        ).resolves.toEqual({ status: 409, code: 'conflict' });
+
+        // Checked after bumpVersion() took the policy lock, the one deletion acceptance takes too.
+        expect(writer.bumpVersion).toHaveBeenCalled();
+        expect(userRoles.delete).not.toHaveBeenCalled();
+        expect(userRoles.insert).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([UserStatus.Pending, UserStatus.Blocked])(
+      'a %s user may still get roles',
+      async (status) => {
+        users.findOne.mockResolvedValue({ id: USER_ID, status });
+        await expect(
+          service.replace(ACTOR, USER_ID, { roleIds: [R1] }),
+        ).resolves.toBeDefined();
+      },
+    );
 
     it('one unknown role among known ones → 404 not_found, nothing written', async () => {
       existingRoles(R1);

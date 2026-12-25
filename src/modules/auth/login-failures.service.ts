@@ -1,11 +1,10 @@
-import { createHmac } from 'node:crypto';
-
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { ConfigService } from '@/core/config/config.service';
 
+import { auditEmailHash } from './audit-email-hash';
 import { LoginFailure } from './entities/login-failure.entity';
 
 /** Mentor 1.6: "не более 5 неуспешных проверок на пару email и IP за 15 минут". */
@@ -37,7 +36,7 @@ export class LoginFailures {
    * `User@X.com` and `user@x.com` count as the same pair.
    */
   emailHash(email: string): string {
-    return createHmac('sha256', this.key).update(email).digest('hex');
+    return auditEmailHash(this.key, email);
   }
 
   /**
