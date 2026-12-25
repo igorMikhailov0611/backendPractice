@@ -35,6 +35,8 @@ export async function createE2eApp(
 
   const app = moduleRef.createNestApplication<NestFastifyApplication>(
     new FastifyAdapter({ maxParamLength: FASTIFY_MAX_PARAM_LENGTH }),
+    // Same as main.ts: StrictJsonBodyInterceptor reads `request.rawBody`.
+    { rawBody: true },
   );
   // Same as main.ts: the request id every log line carries.
   registerRequestContext(app.getHttpAdapter().getInstance());

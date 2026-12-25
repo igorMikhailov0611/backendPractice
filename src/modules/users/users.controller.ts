@@ -1,15 +1,19 @@
 import {
+  Body,
   Controller,
   Get,
   HttpStatus,
   Logger,
   Param,
+  Patch,
   Res,
   StreamableFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
+  ApiConflictResponse,
   ApiCookieAuth,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
@@ -23,8 +27,9 @@ import { isUUID } from 'class-validator';
 import type { FastifyReply } from 'fastify';
 
 import { ConfigService } from '@/core/config/config.service';
-import { ApiException } from '@/core/http/api-exception';
+import { ApiException, type ErrorCode } from '@/core/http/api-exception';
 import { ErrorResponseDto } from '@/core/http/error-response.dto';
+import { StrictJsonBodyInterceptor } from '@/core/http/strict-json-body.interceptor';
 import {
   StorageAdapter,
   type StorageReadResult,
@@ -40,8 +45,15 @@ import {
   SafeProfileDto,
   toSafeProfile,
 } from './dto/safe-profile.dto';
+import {
+  ADMIN_ONLY_FIELDS,
+  sentFields,
+  type UpdatableField,
+  UpdateUserDto,
+} from './dto/update-user.dto';
 import { UserIdParamDto } from './dto/user-id-param.dto';
 import { ProfileThrottleGuard } from './guards/profile-throttle.guard';
+import { type ProfileChanges, UserUpdateService } from './user-update.service';
 import { UsersService } from './users.service';
 
 /** The `op=` of the audit line: which of the two read operations ran. */
@@ -49,6 +61,15 @@ export type ReadOp = 'profile' | 'photo';
 
 /** The `result=` of the audit line. Denials, 429s and 503s have their own lines elsewhere. */
 export type ReadResult = 'ok' | 'not_found';
+
+/** The `result=` of the `users.update` audit line. 400s and 403s are logged elsewhere (pipe / ownership). */
+export type UpdateResult = 'ok' | 'unchanged' | 'not_found' | 'conflict';
+
+/** Service rejections that get their own `users.update` result. Partial: other codes are not audited here. */
+const REJECTED: Partial<Record<ErrorCode, UpdateResult>> = {
+  not_found: 'not_found',
+  conflict: 'conflict',
+};
 
 /** Photos are stored as WebP only (the upload converts them); the type is fixed, never sniffed. */
 export const PHOTO_CONTENT_TYPE = 'image/webp';
@@ -61,9 +82,12 @@ export const PHOTO_CACHE_CONTROL = 'private, max-age=300';
  * `GET /users/{userId}`:       200 | 400 | 401 | 403 | 404 | 429 | 503.
  * `GET /users/{userId}/photo`: 200 (image/webp) | 400 | 401 | 403 | 404 | 429 | 503.
  *
- * `ProfileThrottleGuard` on the class: both routes share one per-user budget (self / foreign). A
+ * `PATCH /users/{userId}`:     200 | 400 | 401 | 403 | 404 | 409 | 503 (update doc 1.3.1).
+ *
+ * `ProfileThrottleGuard` on both GETs: they share one per-user READ budget (self / foreign). A
  * route guard runs after every global guard, so it sees `request.user` and only counts callers that
  * passed `users@read`; it runs before the param pipe, so a 400 still costs one request.
+ * It is per method, not on the class, so writes never spend the read budget (their own limit: Step A11).
  */
 @ApiTags('users')
 @ApiCookieAuth(ACCESS_TOKEN_COOKIE)
@@ -79,18 +103,6 @@ export const PHOTO_CACHE_CONTROL = 'private, max-age=300';
   type: ErrorResponseDto,
   description: 'bad_request: userId is not 1–128 characters of [A-Za-z0-9_-]',
 })
-@ApiForbiddenResponse({
-  type: ErrorResponseDto,
-  description:
-    "permission_denied: no users@read, or someone else's id without users@read_any",
-})
-@ApiTooManyRequestsResponse({
-  type: ErrorResponseDto,
-  description:
-    'rate_limit_exceeded: too many profile/photo reads by this user in the last minute ' +
-    '(separate limits for your own id and for other ids); see Retry-After',
-})
-@UseGuards(ProfileThrottleGuard)
 @Controller('users')
 export class UsersController {
   private readonly logger = new Logger(UsersController.name);
@@ -100,6 +112,7 @@ export class UsersController {
     private readonly ownership: OwnershipService,
     private readonly config: ConfigService,
     private readonly storage: StorageAdapter,
+    private readonly userUpdate: UserUpdateService,
   ) {}
 
   /**
@@ -113,6 +126,9 @@ export class UsersController {
    */
   @Get(':userId')
   @RequirePermission('users', 'read')
+  @UseGuards(ProfileThrottleGuard)
+  @ApiReadForbidden()
+  @ApiReadTooManyRequests()
   @ApiOkResponse({ type: SafeProfileDto })
   @ApiNotFoundResponse({
     type: ErrorResponseDto,
@@ -151,6 +167,9 @@ export class UsersController {
    */
   @Get(':userId/photo')
   @RequirePermission('users', 'read')
+  @UseGuards(ProfileThrottleGuard)
+  @ApiReadForbidden()
+  @ApiReadTooManyRequests()
   // `content` on the 200 only, NOT `@ApiProduces`: that sets the media type of every response
   // declared on this method, so the 404/503 below would claim image/webp while they send JSON.
   @ApiOkResponse({
@@ -193,6 +212,135 @@ export class UsersController {
     const file = this.toPhotoResponse(result, reply, ref.id);
     this.audit('photo', actor.userId, userId, 'ok', startedAt);
     return file;
+  }
+
+  /**
+   * `PATCH /users/{userId}` (update doc 1.3.1 steps 1–13, plan "Request order").
+   *   PermissionGuard `users@update` (403)                         — global guard
+   *   → StrictJsonBodyInterceptor: JSON object, no repeated key (400)
+   *   → UserIdParamDto + UpdateUserDto: format, unknown fields, displayName rules (400) — pipes
+   *   → empty body (400): still before any lookup, it depends only on the request
+   *   → ownership: someone else's id, or `email` / `status` in the body, needs `users@update_any`
+   *     (403), BEFORE the lookup
+   *   → not a UUID → 404 without a query
+   *   → UserUpdateService: [policy lock] → user lock → 404 / 409 → write only what differs
+   *     → challenges → admin invariant (409) → 200 safe profile.
+   */
+  @Patch(':userId')
+  @RequirePermission('users', 'update')
+  @UseInterceptors(StrictJsonBodyInterceptor)
+  @ApiOkResponse({ type: SafeProfileDto })
+  @ApiBadRequestResponse({
+    type: ErrorResponseDto,
+    description:
+      'bad_request: invalid userId; body not a JSON object, a repeated key, an unknown field, ' +
+      'an empty body, an invalid displayName or email, a status other than active/blocked, or ' +
+      'email/status set to null',
+  })
+  @ApiForbiddenResponse({
+    type: ErrorResponseDto,
+    description:
+      "permission_denied: no users@update; someone else's id, or email/status in the body " +
+      '(even for your own id), without users@update_any',
+  })
+  @ApiNotFoundResponse({
+    type: ErrorResponseDto,
+    description:
+      'not_found: no such user (only for callers allowed to update it)',
+  })
+  @ApiConflictResponse({
+    type: ErrorResponseDto,
+    description:
+      'conflict: the account is pending, deleting or deleted; the email belongs to another ' +
+      'user; or blocking would leave no active user with rbac@manage',
+  })
+  async update(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param() { userId }: UserIdParamDto,
+    @Body() body: UpdateUserDto,
+  ): Promise<SafeProfileDto> {
+    const fields = sentFields(body);
+    if (fields.length === 0) {
+      throw new ApiException(
+        HttpStatus.BAD_REQUEST,
+        'bad_request',
+        'Request body must contain at least one field',
+      );
+    }
+
+    // Doc 1.3.1 steps 4–5, both BEFORE the lookup (same 403 whether the id exists or not):
+    // someone else's id → `update_any`; `email` / `status` → `update_any` even on the own id.
+    // Both demand the same pair, so one check covers whichever applies.
+    const check = {
+      actorUserId: actor.userId,
+      permission: 'users',
+      anyAction: 'update_any',
+      op: `${UsersController.name}.update`,
+    };
+    if (fields.some((field) => ADMIN_ONLY_FIELDS.has(field))) {
+      await this.ownership.assertAny(check);
+    } else {
+      await this.ownership.assertOwnerOrAny({ ...check, ownerUserId: userId });
+    }
+
+    if (!isUUID(userId)) {
+      this.auditUpdate(actor.userId, userId, fields, 'not_found');
+      throw new ApiException(
+        HttpStatus.NOT_FOUND,
+        'not_found',
+        'User not found',
+      );
+    }
+
+    // Copy only the sent fields: the DTO instance also carries `undefined` for the rest.
+    const changes = Object.fromEntries(
+      fields.map((field) => [field, body[field]]),
+    ) as ProfileChanges;
+
+    try {
+      const { row, changed, statusChange } =
+        await this.userUpdate.updateProfile(userId, changes);
+      this.auditUpdate(
+        actor.userId,
+        userId,
+        fields,
+        changed ? 'ok' : 'unchanged',
+      );
+      if (statusChange) {
+        // Doc 1.5: "the transition active ↔ blocked" has its own line; statuses are not personal data.
+        this.logger.log(
+          `users.status_changed actorUserId=${actor.userId} targetUserId=${userId} ` +
+            `from=${statusChange.from} to=${statusChange.to}`,
+        );
+      }
+      return toSafeProfile(row, this.config.get('PUBLIC_API_BASE_URL'));
+    } catch (error) {
+      // The service's 404 / 409 get a `users.update` line too (doc 1.5: "a rejected PATCH").
+      // Anything else (a DB outage…) is logged by the exception filter; rethrow unchanged.
+      const result =
+        error instanceof ApiException ? REJECTED[error.code] : undefined;
+      if (result) {
+        this.auditUpdate(actor.userId, userId, fields, result);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * `users.update actorUserId=… targetUserId=… fields=displayName result=…` (update doc 1.5):
+   * field NAMES only, never the old or new values. Only reached after ownership passed, and the id
+   * already matched `[A-Za-z0-9_-]{1,128}`, so it cannot inject `key=value` pairs or newlines.
+   */
+  private auditUpdate(
+    actorUserId: string,
+    targetUserId: string,
+    fields: UpdatableField[],
+    result: UpdateResult,
+  ): void {
+    this.logger.log(
+      `users.update actorUserId=${actorUserId} targetUserId=${targetUserId} ` +
+        `fields=${fields.join(',')} result=${result}`,
+    );
   }
 
   /**
@@ -287,4 +435,23 @@ export class UsersController {
         );
     }
   }
+}
+
+/** 403 of the read routes (moved off the class: PATCH documents its own pair). */
+function ApiReadForbidden() {
+  return ApiForbiddenResponse({
+    type: ErrorResponseDto,
+    description:
+      "permission_denied: no users@read, or someone else's id without users@read_any",
+  });
+}
+
+/** 429 of the read routes, from ProfileThrottleGuard. */
+function ApiReadTooManyRequests() {
+  return ApiTooManyRequestsResponse({
+    type: ErrorResponseDto,
+    description:
+      'rate_limit_exceeded: too many profile/photo reads by this user in the last minute ' +
+      '(separate limits for your own id and for other ids); see Retry-After',
+  });
 }

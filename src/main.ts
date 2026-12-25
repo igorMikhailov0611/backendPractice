@@ -26,7 +26,9 @@ async function bootstrap() {
     new FastifyAdapter({ maxParamLength: FASTIFY_MAX_PARAM_LENGTH }),
     // Config is only available once the app exists. Startup lines are held back until
     // useLogger() below, so they also come out in the configured format.
-    { bufferLogs: true },
+    // rawBody: keep the JSON bytes as `request.rawBody`, so StrictJsonBodyInterceptor can find
+    // repeated keys (JSON.parse silently keeps the last one). Parsing itself is unchanged.
+    { bufferLogs: true, rawBody: true },
   );
 
   // Must be the first hook: every guard, handler and filter below reads the request id from it.

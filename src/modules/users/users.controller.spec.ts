@@ -11,6 +11,7 @@ import { OwnershipService } from '@/modules/rbac/ownership.service';
 
 import { User, UserStatus } from './entities/user.entity';
 import { ProfileThrottleGuard } from './guards/profile-throttle.guard';
+import { UserUpdateService } from './user-update.service';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
 
@@ -71,6 +72,8 @@ describe('UsersController.getById', () => {
           useValue: { get: () => 'https://api.example.test' },
         },
         { provide: StorageAdapter, useValue: { read: jest.fn() } },
+        // The read routes never touch the write service (PATCH is covered by users-update.e2e-spec.ts).
+        { provide: UserUpdateService, useValue: {} },
       ],
     })
       // The rate limit is tested on its own (profile-throttle.guard.spec.ts); calling the handler
@@ -201,6 +204,7 @@ describe('UsersController.getPhoto', () => {
         { provide: OwnershipService, useValue: ownership },
         { provide: ConfigService, useValue: { get: () => 'unused' } },
         { provide: StorageAdapter, useValue: storage },
+        { provide: UserUpdateService, useValue: {} },
       ],
     })
       // The rate limit is tested on its own (profile-throttle.guard.spec.ts); calling the handler
@@ -361,6 +365,7 @@ describe('UsersController audit lines', () => {
           useValue: { get: () => 'https://api.example.test' },
         },
         { provide: StorageAdapter, useValue: storage },
+        { provide: UserUpdateService, useValue: {} },
       ],
     })
       .overrideGuard(ProfileThrottleGuard)

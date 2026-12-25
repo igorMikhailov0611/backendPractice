@@ -43,16 +43,24 @@ export class OwnershipService {
    * `rbac.authorize` throw 503 `authorization_unavailable`: that must propagate, never become 403.
    */
   async assertOwnerOrAny(check: OwnershipCheck): Promise<void> {
-    const { actorUserId, ownerUserId, permission, anyAction, op } = check;
-
     // Own resource: the base pair (checked by PermissionGuard) is enough. No policy lookup, no log:
     // plan A7 audits successes only for the critical /admin/rbac/* operations.
-    if (actorUserId === ownerUserId) {
+    if (check.actorUserId === check.ownerUserId) {
       return;
     }
+    await this.assertAny(check);
+  }
 
-    // Someone else's: needs `<permission>@<anyAction>`. No try/catch on purpose: a 503
-    // `authorization_unavailable` must reach the client as 503, not be disguised as a 403.
+  /**
+   * `<permission>@<anyAction>` REGARDLESS of the target: for a request that needs the admin pair
+   * even on the caller's own resource (update doc 1.3.1 step 5: `email` / `status` in PATCH need
+   * `users@update_any` "even for the caller's own target"). Same 403, same log line.
+   */
+  async assertAny(check: Omit<OwnershipCheck, 'ownerUserId'>): Promise<void> {
+    const { actorUserId, permission, anyAction, op } = check;
+
+    // No try/catch on purpose: a 503 `authorization_unavailable` must reach the client as 503,
+    // not be disguised as a 403.
     const { allowed, version } = await this.rbac.authorize(
       actorUserId,
       permission,
