@@ -153,6 +153,21 @@ export interface Config {
   DELETION_STATUS_RATE_LIMIT?: number;
 
   /**
+   * User listing (user_listing_requirements.md §1.1, §1.6)
+   */
+  /** `kid` used to sign NEW cursors; must be one of the kids in USER_LIST_CURSOR_HMAC_KEYS */
+  USER_LIST_CURSOR_ACTIVE_KEY_ID: string;
+  /**
+   * Cursor key ring `kid:base64,kid:base64`: each key >= 32 decoded bytes, unique kids, distinct from
+   * every other crypto key. Keep a rotated-out key >= 15 min 30 s (cursor TTL + clock skew).
+   */
+  USER_LIST_CURSOR_HMAC_KEYS: string;
+  /** Max GET /admin/users requests per minute per AUTHENTICATED USER */
+  USER_LIST_RATE_LIMIT_USER?: number;
+  /** Max GET /admin/users requests per minute per IP */
+  USER_LIST_RATE_LIMIT_IP?: number;
+
+  /**
    * RBAC (rbac_requirements.md §1.1): the existing user who gets `admin` from the initial load.
    * Read only by the bootstrap, which runs only while the RBAC tables are empty. '' = skip it.
    */

@@ -13,6 +13,8 @@ import {
   DELETION_STATUS_THROTTLER,
   REGISTRATION_THROTTLE_KEY,
   REGISTRATION_THROTTLER,
+  USER_LIST_THROTTLE_KEY,
+  USER_LIST_THROTTLER,
 } from './throttler.decorators';
 
 @Module({
@@ -63,6 +65,17 @@ import {
                 DELETION_STATUS_THROTTLE_KEY,
                 [context.getHandler(), context.getClass()],
               ),
+          },
+          // Applies only to routes marked with @UserListThrottle() (GET /admin/users).
+          {
+            name: USER_LIST_THROTTLER,
+            ttl: 60_000,
+            limit: Number(config.get('USER_LIST_RATE_LIMIT_IP')),
+            skipIf: (context) =>
+              !reflector.getAllAndOverride<boolean>(USER_LIST_THROTTLE_KEY, [
+                context.getHandler(),
+                context.getClass(),
+              ]),
           },
         ];
       },

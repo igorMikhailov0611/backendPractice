@@ -3,6 +3,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
@@ -34,6 +35,15 @@ export const isUnderDeletion = (
 ): boolean => status === UserStatus.Deleting || status === UserStatus.Deleted;
 
 @Entity({ name: 'users' })
+// User listing (listing doc "Model"): keyset indexes for GET /admin/users. Created by the hand-written
+// migration AddUserListIndexes. They are declared here so that `migration:generate` doesn't drop them as unknown.
+@Index('users_list_created_id_idx', ['createdAt', 'id'])
+@Index('users_list_status_created_id_idx', ['status', 'createdAt', 'id'])
+@Index('users_list_status_id_created_idx', ['status', 'id', 'createdAt'])
+// TypeORM can't express an operator class (`text_pattern_ops`) or an expression index. With
+// `synchronize: false` the schema diff ignores both indexes, and the migration alone owns their SQL.
+@Index('users_list_email_prefix_idx', { synchronize: false })
+@Index('users_list_name_prefix_idx', { synchronize: false })
 // Safety net in the database: the DTO normalizes emails, but if any code path ever forgets,
 // `User@Example.com` must not slip in next to `user@example.com` and bypass the unique index.
 @Check('CHK_users_email_normalized', `"email" = lower(btrim("email"))`)

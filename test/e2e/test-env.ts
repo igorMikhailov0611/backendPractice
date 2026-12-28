@@ -30,6 +30,10 @@ process.env.PROFILE_WRITE_RATE_LIMIT = '1000';
 process.env.EMAIL_CHANGE_RATE_LIMIT = '1000';
 process.env.DELETION_CHALLENGE_RATE_LIMIT = '1000';
 process.env.DELETION_STATUS_RATE_LIMIT = '1000';
+// User list: the per-IP limit is read once at boot (lowered only by users-list-ip-limit.e2e-spec.ts);
+// the per-actor one per request (lowered by users-list.e2e-spec.ts via overrideConfig).
+process.env.USER_LIST_RATE_LIMIT_IP = '1000';
+process.env.USER_LIST_RATE_LIMIT_USER = '1000';
 
 // A fixed allowlist, independent of the developer's .env, for the CSRF tests.
 process.env.TRUSTED_ORIGINS = 'https://app.e2e.test';
@@ -51,6 +55,11 @@ process.env.STORAGE_LOCAL_ROOT = join(tmpdir(), 'backend-practice-e2e-storage');
 // The HTTP e2e tests write photos as files under the root above, so the app must use the local driver
 // whatever the developer's .env says. The S3 driver is tested on its own: storage-s3.e2e-spec.ts.
 process.env.STORAGE_DRIVER = 'local';
+
+// Fixed user-list cursor keys, whatever the developer's .env says (and even if it has none yet).
+// Read once at boot by the UserListCursor factory, so overrideConfig could not change them later.
+process.env.USER_LIST_CURSOR_ACTIVE_KEY_ID = 'e2e';
+process.env.USER_LIST_CURSOR_HMAC_KEYS = `e2e:${Buffer.alloc(32, 7).toString('base64')}`;
 
 // Background workers never run on their own timer in e2e: tests call `worker.tick()` directly,
 // so a job cannot be picked up halfway through an assertion.

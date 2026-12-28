@@ -192,6 +192,49 @@ describe('OpenAPI document matches route protection (e2e, Step 14)', () => {
     });
   });
 
+  describe('admin user list (listing plan C6)', () => {
+    const op = () => documented().get('AdminUsersController_getPage')!;
+
+    it('documents 200, 400, 401, 403, 429 and 503, and no 404', () => {
+      const statuses = Object.keys(op().responses);
+
+      expect(statuses).toEqual(
+        expect.arrayContaining(['200', '400', '401', '403', '429', '503']),
+      );
+      expect(statuses).not.toContain('404');
+    });
+
+    it('documents exactly the 7 whitelisted query parameters, all optional', () => {
+      const params = (op().parameters ?? []) as Array<{
+        name: string;
+        in: string;
+        required?: boolean;
+      }>;
+
+      expect(params.map((p) => p.name).sort()).toEqual([
+        'cursor',
+        'limit',
+        'order',
+        'q',
+        'searchBy',
+        'sort',
+        'status',
+      ]);
+      expect(params.every((p) => p.in === 'query' && !p.required)).toBe(true);
+    });
+
+    it('the page schema has items + nextCursor and no totalCount', () => {
+      const schema = document.components!.schemas!.UserListPageDto as {
+        properties: Record<string, unknown>;
+      };
+
+      expect(Object.keys(schema.properties).sort()).toEqual([
+        'items',
+        'nextCursor',
+      ]);
+    });
+  });
+
   it('the refresh route documents its own cookie, not the access one', () => {
     const refresh = documented().get('AuthController_refresh')!;
     expect(refresh.security).toEqual([{ refresh_token: [] }]);

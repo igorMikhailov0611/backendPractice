@@ -3,8 +3,13 @@ import Joi from 'joi';
 import { Config } from './config.types';
 import {
   configValidationSchema,
+  parseCursorKeyRing,
   parseTrustedOrigins,
 } from './config.validation';
+
+/** base64 of `n` copies of `char`: a cursor key that decodes to exactly `n` bytes. */
+const b64 = (char: string, n = 32) =>
+  Buffer.from(char.repeat(n)).toString('base64');
 
 /** Minimal env that satisfies every required key. */
 const validEnv = {
@@ -29,6 +34,8 @@ const validEnv = {
   SMTP_FROM: 'Backend Practice <no-reply@localhost>',
   FRONTEND_BASE_URL: 'http://localhost:4200',
   PUBLIC_API_BASE_URL: 'http://localhost:3000',
+  USER_LIST_CURSOR_ACTIVE_KEY_ID: 'k1',
+  USER_LIST_CURSOR_HMAC_KEYS: `k1:${b64('c')}`,
 };
 
 const validate = (
@@ -404,6 +411,130 @@ describe('configValidationSchema', () => {
         }
       },
     );
+  });
+
+  describe('user listing cursor key ring (listing plan "Config")', () => {
+    const ringError = (overrides: Record<string, unknown>) =>
+      validate(overrides).error?.message;
+
+    it('applies the rate-limit defaults: 60 per user, 120 per IP', () => {
+      expect(validate().value).toMatchObject({
+        USER_LIST_RATE_LIMIT_USER: 60,
+        USER_LIST_RATE_LIMIT_IP: 120,
+      });
+    });
+
+    it.each(['USER_LIST_RATE_LIMIT_USER', 'USER_LIST_RATE_LIMIT_IP'])(
+      'converts %s from a string and rejects 0, a negative and a fraction',
+      (key) => {
+        expect(validate({ [key]: '70' }).value).toMatchObject({ [key]: 70 });
+        for (const bad of ['0', '-1', '1.5', 'many']) {
+          expect(errorPaths({ [key]: bad })).toEqual([key]);
+        }
+      },
+    );
+
+    it('accepts a ring of two keys with the second one active (rotation)', () => {
+      expect(
+        validate({
+          USER_LIST_CURSOR_HMAC_KEYS: `old:${b64('o')}, new-2:${b64('n')}`,
+          USER_LIST_CURSOR_ACTIVE_KEY_ID: 'new-2',
+        }).error,
+      ).toBeUndefined();
+    });
+
+    it.each([
+      [undefined, 'missing'],
+      ['', 'empty'],
+    ])('rejects USER_LIST_CURSOR_HMAC_KEYS %p (%s)', (ring) => {
+      expect(errorPaths({ USER_LIST_CURSOR_HMAC_KEYS: ring })).toEqual([
+        'USER_LIST_CURSOR_HMAC_KEYS',
+      ]);
+    });
+
+    it.each([
+      [`k1:${b64('c', 31)}`, 'a key of 31 bytes'],
+      [`k1:${b64('c')},k1:${b64('d')}`, 'a repeated kid'],
+      [`k1:${b64('c')},k2:${b64('c')}`, 'two kids with the same key'],
+      [b64('c'), 'no kid'],
+      [`k1:`, 'no key'],
+      [`k 1:${b64('c')}`, 'a kid with a space'],
+      [`${'k'.repeat(33)}:${b64('c')}`, 'a kid of 33 chars'],
+      [`k1:${b64('c')}!`, 'a character outside base64'],
+      [`k1:${b64('c').replace(/=+$/, '')}`, 'unpadded base64'],
+      [`k1:${b64('c')},`, 'a trailing comma'],
+    ])('rejects a ring with %s → %s', (ring) => {
+      expect(errorPaths({ USER_LIST_CURSOR_HMAC_KEYS: ring })).toEqual([
+        'USER_LIST_CURSOR_HMAC_KEYS',
+      ]);
+    });
+
+    it('never echoes a key in the error message', () => {
+      const short = b64('z', 31);
+      const message = ringError({ USER_LIST_CURSOR_HMAC_KEYS: `k1:${short}` });
+
+      expect(message).toContain('k1');
+      expect(message).not.toContain(short);
+    });
+
+    it.each([
+      [undefined, 'missing'],
+      ['', 'empty'],
+      ['k/1', 'outside [A-Za-z0-9_-]'],
+    ])('rejects USER_LIST_CURSOR_ACTIVE_KEY_ID %p (%s)', (kid) => {
+      expect(errorPaths({ USER_LIST_CURSOR_ACTIVE_KEY_ID: kid })).toEqual([
+        'USER_LIST_CURSOR_ACTIVE_KEY_ID',
+      ]);
+    });
+
+    it('rejects an active kid that is not in the ring', () => {
+      expect(ringError({ USER_LIST_CURSOR_ACTIVE_KEY_ID: 'k2' })).toContain(
+        'USER_LIST_CURSOR_ACTIVE_KEY_ID',
+      );
+    });
+
+    it('rejects a cursor key whose bytes equal another crypto key', () => {
+      const shared = 'j'.repeat(32);
+      const message = ringError({
+        JWT_ACCESS_SECRET: shared,
+        USER_LIST_CURSOR_HMAC_KEYS: `k1:${Buffer.from(shared).toString('base64')}`,
+      });
+
+      expect(message).toContain('USER_LIST_CURSOR_HMAC_KEYS[k1]');
+      expect(message).toContain('JWT_ACCESS_SECRET');
+    });
+
+    it('rejects a cursor key whose base64 text was reused as another key', () => {
+      const text = b64('c');
+      const message = ringError({
+        AUDIT_EMAIL_HMAC_KEY: text,
+        USER_LIST_CURSOR_HMAC_KEYS: `k1:${text}`,
+      });
+
+      expect(message).toContain('USER_LIST_CURSOR_HMAC_KEYS[k1]');
+      expect(message).toContain('AUDIT_EMAIL_HMAC_KEY');
+    });
+
+    it('reports only the ring error when Nest validates with abortEarly: false', () => {
+      const result = configValidationSchema.validate(
+        { ...validEnv, USER_LIST_CURSOR_HMAC_KEYS: 'broken' },
+        { abortEarly: false, allowUnknown: true },
+      );
+
+      expect(result.error?.details.map((d) => d.path.join('.'))).toEqual([
+        'USER_LIST_CURSOR_HMAC_KEYS',
+      ]);
+    });
+
+    describe('parseCursorKeyRing', () => {
+      it('maps each kid to its decoded key bytes, trimming spaces', () => {
+        const ring = parseCursorKeyRing(` a:${b64('a')} ,b:${b64('b', 40)}`);
+
+        expect([...ring.keys()]).toEqual(['a', 'b']);
+        expect(ring.get('a')).toEqual(Buffer.from('a'.repeat(32)));
+        expect(ring.get('b')?.length).toBe(40);
+      });
+    });
   });
 
   describe('STORAGE_LOCAL_ROOT (viewing plan "Storage boundary")', () => {
