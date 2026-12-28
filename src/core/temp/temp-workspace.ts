@@ -3,11 +3,13 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  open,
   readdir,
   rm,
   stat,
 } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import type { Readable } from 'node:stream';
 
 import {
   HttpStatus,
@@ -44,6 +46,12 @@ export const tempUnavailable = (): ApiException =>
 export interface TempWorkspace {
   readonly inputPath: string;
   readonly outputPath: string;
+  /**
+   * Opens the finished output for reading. The stream survives `dispose()`: an open file keeps its data
+   * after its name is deleted (POSIX). It closes itself at the end or when destroyed.
+   * @throws ApiException 503 when it cannot be opened.
+   */
+  openOutput(): Promise<Readable>;
   /** Deletes the directory. Never throws, and a second call does nothing: made for `finally`. */
   dispose(): Promise<void>;
 }
@@ -81,9 +89,18 @@ export class TempWorkspaces implements OnApplicationBootstrap {
       throw tempUnavailable();
     }
 
+    const outputPath = join(directory, 'output');
     return {
       inputPath: join(directory, 'input'),
-      outputPath: join(directory, 'output'),
+      outputPath,
+      openOutput: async () => {
+        try {
+          return (await open(outputPath, 'r')).createReadStream();
+        } catch (error) {
+          this.logger.error(`temp.unavailable op=open code=${codeOf(error)}`);
+          throw tempUnavailable();
+        }
+      },
       dispose: () => this.remove(directory),
     };
   }

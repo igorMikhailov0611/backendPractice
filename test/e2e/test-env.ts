@@ -52,6 +52,12 @@ process.env.RBAC_BOOTSTRAP_ADMIN_USER_ID = '';
 // files they need with `writePhoto` (users-photo.e2e-spec.ts).
 process.env.STORAGE_LOCAL_ROOT = join(tmpdir(), 'backend-practice-e2e-storage');
 
+// Conversions get their own throwaway directory too; tests check that it is empty afterwards.
+process.env.TRANSFORM_TEMP_DIR = join(
+  tmpdir(),
+  'backend-practice-e2e-transform',
+);
+
 // The HTTP e2e tests write photos as files under the root above, so the app must use the local driver
 // whatever the developer's .env says. The S3 driver is tested on its own: storage-s3.e2e-spec.ts.
 process.env.STORAGE_DRIVER = 'local';

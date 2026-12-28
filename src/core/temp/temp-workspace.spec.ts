@@ -12,6 +12,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { text } from 'node:stream/consumers';
 
 import { Logger } from '@nestjs/common';
 
@@ -63,6 +64,23 @@ describe('TempWorkspaces', () => {
 
       expect(await readdir(root)).toEqual([]);
       expect(logs).toEqual([]);
+    });
+
+    it('an opened output can still be read after dispose', async () => {
+      const workspace = await make().create();
+      await writeFile(workspace.outputPath, 'result');
+
+      const stream = await workspace.openOutput();
+      await workspace.dispose();
+
+      expect(await text(stream)).toBe('result');
+    });
+
+    it('no output file → 503', async () => {
+      const workspace = await make().create();
+      await expect(workspace.openOutput()).rejects.toMatchObject({
+        status: 503,
+      });
     });
 
     it('an existing root open to others is closed again', async () => {

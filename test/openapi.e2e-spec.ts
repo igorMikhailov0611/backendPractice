@@ -235,6 +235,67 @@ describe('OpenAPI document matches route protection (e2e, Step 14)', () => {
     });
   });
 
+  describe('text conversion (transformations plan B4)', () => {
+    const op = () => documented().get('ConvertController_convert')!;
+
+    it('documents every status of the text doc 1.4', () => {
+      expect(Object.keys(op().responses).sort()).toEqual(
+        ['200', '400', '401', '403', '413', '415', '503', '504'].sort(),
+      );
+    });
+
+    it('takes multipart/form-data: file, targetFormat and an optional save', () => {
+      const body = op().requestBody as {
+        content: Record<string, { schema: unknown }>;
+      };
+
+      expect(Object.keys(body.content)).toEqual(['multipart/form-data']);
+      expect(body.content['multipart/form-data'].schema).toMatchObject({
+        required: ['file', 'targetFormat'],
+        properties: {
+          file: { type: 'string', format: 'binary' },
+          targetFormat: { enum: ['csv', 'json', 'xml', 'yaml'] },
+          save: { enum: ['true', 'false'] },
+        },
+      });
+    });
+
+    it('the 200 is a file in one of the four types and explains the XML rules', () => {
+      const ok = op().responses['200'] as {
+        description: string;
+        content: Record<string, unknown>;
+      };
+
+      expect(Object.keys(ok.content)).toEqual([
+        'text/csv',
+        'application/json',
+        'application/xml',
+        'application/yaml',
+      ]);
+      for (const rule of ['`@name`', '`#text`', '<rows><row><field name=']) {
+        expect(ok.description).toContain(rule);
+      }
+    });
+
+    it('/formats is a list of source + target', () => {
+      const ok = documented().get('ConvertController_formats')!.responses[
+        '200'
+      ] as { content: Record<string, { schema: unknown }> };
+
+      expect(ok.content['application/json'].schema).toEqual({
+        type: 'array',
+        items: { $ref: '#/components/schemas/FormatTargetsDto' },
+      });
+      expect(document.components!.schemas!.FormatTargetsDto).toMatchObject({
+        required: ['source', 'target'],
+        properties: {
+          source: { type: 'string' },
+          target: { type: 'array', items: { type: 'string' } },
+        },
+      });
+    });
+  });
+
   it('the refresh route documents its own cookie, not the access one', () => {
     const refresh = documented().get('AuthController_refresh')!;
     expect(refresh.security).toEqual([{ refresh_token: [] }]);

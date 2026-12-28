@@ -15,6 +15,14 @@ import {
 
 /** JS heap of one child, in MB. A document that needs more ends that child, not the API. */
 const CHILD_HEAP_MB = 512;
+/**
+ * Formats whose library needs more: `yaml` keeps every token and node, about 1.1 GB for a 10 MB file.
+ * A cap, not a reservation: small files stay small.
+ */
+const FORMAT_HEAP_MB: Readonly<Record<string, number>> = { yaml: 2048 };
+
+const heapFor = (...formats: string[]) =>
+  Math.max(...formats.map((name) => FORMAT_HEAP_MB[name] ?? CHILD_HEAP_MB));
 
 /** `.ts` under Jest, `.js` in dist: the child file has the same extension as this one. */
 const EXTENSION = extname(__filename);
@@ -144,7 +152,7 @@ export class ConversionRunner implements OnModuleDestroy {
         env: {},
         // Explicit, so flags of the API process (e.g. --inspect) are not inherited.
         execArgv: [
-          `--max-old-space-size=${CHILD_HEAP_MB}`,
+          `--max-old-space-size=${heapFor(job.source, job.target)}`,
           ...(EXTENSION === '.ts' ? TS_HOOKS : []),
         ],
         // Libraries may print pieces of the file: nothing the child prints reaches our logs.
