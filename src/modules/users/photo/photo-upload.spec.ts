@@ -1,4 +1,7 @@
-import type { FastifyRequest } from 'fastify';
+import type { IncomingMessage } from 'node:http';
+
+import multipart from '@fastify/multipart';
+import Fastify, { type FastifyRequest } from 'fastify';
 
 import { ApiException } from '@/core/http/api-exception';
 
@@ -18,6 +21,7 @@ const requestWith = (
 ) =>
   ({
     isMultipart: () => options.multipart ?? true,
+    raw: { unpipe: jest.fn(), resume: jest.fn() },
     parts: async function* () {
       for (const part of parts) yield await Promise.resolve(part);
       if (options.error) throw options.error;
@@ -85,4 +89,31 @@ describe('readPhotoUpload', () => {
       ).toBe(400);
     },
   );
+
+  it('a large file under the wrong field name → 400, and its connection is not left half-read', async () => {
+    const server = Fastify();
+    await server.register(multipart);
+    let raw: IncomingMessage | undefined;
+    server.post('/', async (request) => {
+      raw = request.raw;
+      return { outcome: await outcome(request) };
+    });
+    try {
+      const address = await server.listen({ port: 0, host: '127.0.0.1' });
+      const form = new FormData();
+      form.append('photo', new Blob([Buffer.alloc(4 * 1024 * 1024)]), 'a.png');
+
+      const response = await fetch(address, { method: 'POST', body: form });
+
+      expect(await response.json()).toEqual({ outcome: 400 });
+      const stuck = () => !raw!.readableEnded && !raw!.socket.destroyed;
+      for (let i = 0; i < 200 && stuck(); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(stuck()).toBe(false);
+    } finally {
+      server.server.closeAllConnections();
+      await server.close();
+    }
+  });
 });

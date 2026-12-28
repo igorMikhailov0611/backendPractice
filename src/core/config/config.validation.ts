@@ -1,3 +1,6 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import Joi from 'joi';
 
 import { Config } from './config.types';
@@ -204,6 +207,15 @@ export const distinctSecrets: Joi.CustomValidator<Config> = (
 
   return value;
 };
+
+const MIB = 1024 * 1024;
+
+/** A size limit in whole bytes. At least 1: `0` would refuse every file, which is never intended. */
+const byteLimit = (defaultBytes: number) =>
+  Joi.number().integer().min(1).optional().default(defaultBytes);
+
+/** The hard limit from spec §1 (504 row). Config may shorten it (tests do), never extend it. */
+const TRANSFORM_MAX_TIMEOUT_MS = 30_000;
 
 export const configValidationSchema = Joi.object<Config>({
   PORT: Joi.number().port().required(),
@@ -427,6 +439,37 @@ export const configValidationSchema = Joi.object<Config>({
     .min(1)
     .optional()
     .default(120),
+
+  /**
+   * File transformations (common doc §1.1, §1.6; text and image docs §1.1). Limits are per SOURCE
+   * format: 10 MiB of XML and 10 MiB of PNG cost very different amounts of memory to open.
+   */
+  TRANSFORM_MAX_INPUT_BYTES_CSV: byteLimit(10 * MIB),
+  TRANSFORM_MAX_INPUT_BYTES_JSON: byteLimit(10 * MIB),
+  TRANSFORM_MAX_INPUT_BYTES_XML: byteLimit(10 * MIB),
+  TRANSFORM_MAX_INPUT_BYTES_YAML: byteLimit(10 * MIB),
+  TRANSFORM_MAX_INPUT_BYTES_PNG: byteLimit(10 * MIB),
+  TRANSFORM_MAX_INPUT_BYTES_JPEG: byteLimit(10 * MIB),
+  TRANSFORM_MAX_INPUT_BYTES_SVG: byteLimit(10 * MIB),
+  TRANSFORM_MAX_OUTPUT_BYTES: byteLimit(50 * MIB),
+  TRANSFORM_TIMEOUT_MS: Joi.number()
+    .integer()
+    .min(1)
+    .max(TRANSFORM_MAX_TIMEOUT_MS)
+    .optional()
+    .default(TRANSFORM_MAX_TIMEOUT_MS),
+  TRANSFORM_MAX_CONCURRENCY: Joi.number()
+    .integer()
+    .min(1)
+    .optional()
+    .default(2),
+  // 0 is valid: no waiting line, a busy instance answers 503 at once.
+  TRANSFORM_QUEUE_LIMIT: Joi.number().integer().min(0).optional().default(20),
+  TRANSFORM_TEMP_DIR: Joi.string()
+    .trim()
+    .min(1)
+    .optional()
+    .default(join(tmpdir(), 'backend-practice-transform')),
 
   /**
    * RBAC initial load. A malformed id stops the boot (a typo must not silently skip the bootstrap);

@@ -31,7 +31,7 @@ export abstract class UserDataEraser {
 
 /**
  * DI token for the ordered eraser list. Nest has no `multi: true` providers, so the list is built by a
- * factory in UsersModule; Part 2 (transformations) adds its eraser to that factory.
+ * factory in UsersModule.
  */
 export const USER_DATA_ERASERS = Symbol('USER_DATA_ERASERS');
 
@@ -39,11 +39,13 @@ export const USER_DATA_ERASERS = Symbol('USER_DATA_ERASERS');
  * Erasers that MUST be registered, one per kind of user data (deletion doc 1.6: readiness fails
  * otherwise):
  * - `profile_photo`:  the users module's photo object in storage;
- * - `login_failures`: the auth module's failed-login rows (email hash + IP) for the account's email.
+ * - `login_failures`: the auth module's failed-login rows (email hash + IP) for the account's email;
+ * - `transformations`: the transformations module's history rows.
  * The `users` row itself is anonymized by the worker's final transaction, and the challenges are
  * deleted there too: neither needs an eraser.
  */
 export const REQUIRED_ERASERS: readonly string[] = [
   'profile_photo',
   'login_failures',
+  'transformations',
 ];

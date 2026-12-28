@@ -51,6 +51,15 @@ prefix instead of substring `search`, server-only `snapshotAt` in a signed `kid`
 no `totalCount`). The reconciled decisions are in
 [docs/user_listing_feature_implementation_plan.md](../docs/user_listing_feature_implementation_plan.md).
 
+**Exception — file transformations:** for `POST /api/convert`, `POST /api/images/convert`, both `/formats` lists, the
+`transformations` table, its permission seed and its eraser, the mentor's
+[docs/transformations_common_requirements.md](../docs/transformations_common_requirements.md),
+[docs/transformations_text_requirements.md](../docs/transformations_text_requirements.md) and
+[docs/transformations_images_requirements.md](../docs/transformations_images_requirements.md) win over the spec
+(conversions run in killable child processes, whole documents are loaded only there, temp files live in `TempWorkspace`,
+history failure → 503, `save=true` → 400 until the storage doc arrives). The reconciled decisions are in
+[docs/transformations_feature_implementation_plan.md](../docs/transformations_feature_implementation_plan.md).
+
 ## Who you are working with
 
 The developer is an experienced **frontend** developer learning backend to become fullstack. This is a

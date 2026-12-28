@@ -36,6 +36,8 @@ describe('DeletionWorker', () => {
         erasers ?? [
           { name: 'profile_photo', erase },
           { name: 'login_failures', erase: second },
+          // Required too, or the worker refuses to run; these tests only need it to succeed.
+          { name: 'transformations', erase: () => Promise.resolve(ok) },
         ],
       ),
       finalizer as unknown as DeletionFinalizer,

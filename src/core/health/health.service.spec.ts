@@ -5,6 +5,7 @@ import { HealthCheckService, TypeOrmHealthIndicator } from '@nestjs/terminus';
 import { HealthService } from './health.service';
 import { DeletionHealthIndicator } from './indicators/deletion.health';
 import { RbacHealthIndicator } from './indicators/rbac.health';
+import { TransformationsHealthIndicator } from './indicators/transformations.health';
 
 describe('HealthService', () => {
   let service: HealthService;
@@ -12,6 +13,7 @@ describe('HealthService', () => {
   const db = { pingCheck: jest.fn() };
   const rbac = { routeDeclarations: jest.fn(), snapshot: jest.fn() };
   const deletion = { erasers: jest.fn() };
+  const transformations = { permissions: jest.fn() };
 
   beforeEach(async () => {
     jest.resetAllMocks();
@@ -23,6 +25,7 @@ describe('HealthService', () => {
         { provide: TypeOrmHealthIndicator, useValue: db },
         { provide: RbacHealthIndicator, useValue: rbac },
         { provide: DeletionHealthIndicator, useValue: deletion },
+        { provide: TransformationsHealthIndicator, useValue: transformations },
       ],
     }).compile();
 
@@ -50,7 +53,7 @@ describe('HealthService', () => {
     expect(rbac.snapshot).not.toHaveBeenCalled();
   });
 
-  it('readiness runs the DB ping, route declarations, snapshot and eraser indicators', async () => {
+  it('readiness runs the DB ping, route declarations, snapshot, eraser and permission indicators', async () => {
     healthCheckService.check.mockImplementation((checks: (() => unknown)[]) =>
       Promise.all(checks.map((c) => c())),
     );
@@ -58,6 +61,7 @@ describe('HealthService', () => {
     rbac.routeDeclarations.mockReturnValue({});
     rbac.snapshot.mockResolvedValue({});
     deletion.erasers.mockReturnValue({});
+    transformations.permissions.mockResolvedValue({});
 
     await service.checkReadiness();
 
@@ -65,6 +69,9 @@ describe('HealthService', () => {
     expect(rbac.routeDeclarations).toHaveBeenCalledWith('route_declarations');
     expect(rbac.snapshot).toHaveBeenCalledWith('rbac_snapshot');
     expect(deletion.erasers).toHaveBeenCalledWith('deletion_erasers');
+    expect(transformations.permissions).toHaveBeenCalledWith(
+      'transformations_permission',
+    );
   });
 
   it('readiness propagates the 503 Terminus throws when an indicator is down', async () => {

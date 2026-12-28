@@ -168,6 +168,28 @@ export interface Config {
   USER_LIST_RATE_LIMIT_IP?: number;
 
   /**
+   * File transformations (transformations_common_requirements.md §1.1, §1.6)
+   */
+  /** Max uploaded file size per SOURCE format, in bytes. Default 10 MiB each */
+  TRANSFORM_MAX_INPUT_BYTES_CSV?: number;
+  TRANSFORM_MAX_INPUT_BYTES_JSON?: number;
+  TRANSFORM_MAX_INPUT_BYTES_XML?: number;
+  TRANSFORM_MAX_INPUT_BYTES_YAML?: number;
+  TRANSFORM_MAX_INPUT_BYTES_PNG?: number;
+  TRANSFORM_MAX_INPUT_BYTES_JPEG?: number;
+  TRANSFORM_MAX_INPUT_BYTES_SVG?: number;
+  /** Max result size in bytes, any format. Default 50 MiB */
+  TRANSFORM_MAX_OUTPUT_BYTES?: number;
+  /** Deadline for one conversion, waiting for a free slot included. Default and maximum 30 s */
+  TRANSFORM_TIMEOUT_MS?: number;
+  /** How many conversion processes may run at once in this instance */
+  TRANSFORM_MAX_CONCURRENCY?: number;
+  /** How many more conversions may wait for a slot; beyond that → 503 */
+  TRANSFORM_QUEUE_LIMIT?: number;
+  /** Private directory for uploads and results while a request runs. Never served over HTTP */
+  TRANSFORM_TEMP_DIR?: string;
+
+  /**
    * RBAC (rbac_requirements.md §1.1): the existing user who gets `admin` from the initial load.
    * Read only by the bootstrap, which runs only while the RBAC tables are empty. '' = skip it.
    */
