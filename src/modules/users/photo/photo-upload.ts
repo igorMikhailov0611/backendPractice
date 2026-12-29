@@ -4,6 +4,7 @@ import { HttpStatus } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 
 import { ApiException } from '@/core/http/api-exception';
+import { discardRest } from '@/core/http/multipart-upload';
 
 import { PHOTO_MAX_UPLOAD_BYTES } from './photo-processor';
 
@@ -62,6 +63,8 @@ export async function readPhotoUpload(
       upload = { bytes: await part.toBuffer(), declaredMime: part.mimetype };
     }
   } catch (error) {
+    // A refused part (e.g. the wrong field name) was never read: without this its connection stays stuck.
+    discardRest(request);
     if (error instanceof ApiException) throw error;
     if ((error as { code?: string }).code === TOO_LARGE) {
       throw new ApiException(

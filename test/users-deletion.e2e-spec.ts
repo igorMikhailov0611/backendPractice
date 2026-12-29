@@ -16,6 +16,9 @@ import {
   LoginFailures,
   MAX_LOGIN_FAILURES,
 } from '@/modules/auth/login-failures.service';
+import { TransformationType } from '@/modules/transformations/history/transformation.entity';
+import { TransformationRecorder } from '@/modules/transformations/history/transformation-recorder';
+import { TransformationsEraser } from '@/modules/transformations/history/transformations.eraser';
 import { DeletionWorker } from '@/modules/users/deletion/deletion.worker';
 import { EraserRegistry } from '@/modules/users/deletion/eraser-registry';
 
@@ -1024,6 +1027,114 @@ describe('User deletion (e2e, plan Steps B3–B9)', () => {
       expect(await rowsFor(plain.email)).toBe(0);
       expect(await rowsFor(admin.email)).toBe(1);
       expect((await jobRow(key)).status).toBe('succeeded');
+    });
+
+    it("transformations eraser: the account's history is gone, other users' stays; no row can be added after acceptance", async () => {
+      const convert = (userId: string) =>
+        app.get(TransformationRecorder).record({
+          id: randomUUID(),
+          userId,
+          type: TransformationType.File,
+          sourceFormat: 'csv',
+          targetFormat: 'json',
+          inputSize: 10,
+          startedAt: new Date(),
+          durationMs: 5,
+          outcome: { status: 'success', outputSize: 20 },
+        });
+      const historyOf = async (userId: string) =>
+        Number(
+          (
+            await db.query<{ n: string }[]>(
+              'SELECT count(*) AS n FROM transformations WHERE user_id = $1',
+              [userId],
+            )
+          )[0].n,
+        );
+      for (const id of [plain.id, plain.id, admin.id]) {
+        expect(await convert(id)).toBe('recorded');
+      }
+
+      const key = newKey();
+      expect((await adminDelete(admin, plain.id, key)).statusCode).toBe(202);
+      // A conversion that was still running when the deletion was accepted.
+      expect(await convert(plain.id)).toBe('user_inactive');
+      expect(await historyOf(plain.id)).toBe(2);
+
+      expect((await tick()).succeeded).toBe(1);
+
+      expect(await historyOf(plain.id)).toBe(0);
+      expect(await historyOf(admin.id)).toBe(1);
+      expect((await jobRow(key)).status).toBe('succeeded');
+      // A repeated call, as after a crashed run, still succeeds.
+      expect(
+        (await app.get(TransformationsEraser).erase(plain.id)).result,
+      ).toBe('succeeded');
+    });
+
+    describe('saved conversion results (transformations plan D2)', () => {
+      const save = async (userId: string) => {
+        const id = randomUUID();
+        const key = `transformations/${id}`;
+        const written = await app
+          .get(StorageAdapter)
+          .write(key, Buffer.from('result'), 'application/json');
+        expect(written.status).toBe('written');
+        await db.query(
+          `INSERT INTO transformations (id, user_id, type, source_format, target_format, status,
+             input_size, output_size, duration_ms, created_at, completed_at, storage_key, storage_status)
+           VALUES ($1, $2, 'file', 'csv', 'json', 'success', 1, 6, 1, now(), now(), $3, 'stored')`,
+          [id, userId, key],
+        );
+        return key;
+      };
+      const isStored = async (key: string) => {
+        const found = await app.get(StorageAdapter).read(key);
+        if (found.status === 'found') found.stream.destroy();
+        return found.status === 'found';
+      };
+      const rowsOf = (userId: string) =>
+        db.query<unknown[]>(
+          'SELECT 1 FROM transformations WHERE user_id = $1',
+          [userId],
+        );
+
+      it("the user's files and rows are gone, another user's stay", async () => {
+        const mine = [await save(plain.id), await save(plain.id)];
+        const foreign = await save(admin.id);
+        const job = newKey();
+        await adminDelete(admin, plain.id, job);
+
+        expect((await tick()).succeeded).toBe(1);
+
+        for (const key of mine) expect(await isStored(key)).toBe(false);
+        expect(await rowsOf(plain.id)).toEqual([]);
+        expect(await isStored(foreign)).toBe(true);
+        expect(await rowsOf(admin.id)).toHaveLength(1);
+        await app.get(StorageAdapter).delete(foreign);
+      });
+
+      it('storage down: the row survives with its key, and the retry finishes the job', async () => {
+        const key = await save(plain.id);
+        const job = newKey();
+        await adminDelete(admin, plain.id, job);
+        const down = jest
+          .spyOn(app.get(StorageAdapter), 'delete')
+          .mockResolvedValue({ status: 'unavailable' });
+
+        expect((await tick()).retried).toBe(1);
+        expect(await rowsOf(plain.id)).toHaveLength(1);
+        expect((await jobRow(job)).last_error_code).toBe('storage_unavailable');
+
+        down.mockRestore();
+        await db.query(
+          'UPDATE deletion_jobs SET next_attempt_at = now() WHERE id = $1',
+          [job],
+        );
+        expect((await tick()).succeeded).toBe(1);
+        expect(await isStored(key)).toBe(false);
+        expect(await rowsOf(plain.id)).toEqual([]);
+      });
     });
 
     it('the old email can register again: a NEW id, and nothing of the old account', async () => {

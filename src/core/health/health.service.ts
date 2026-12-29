@@ -7,6 +7,7 @@ import {
 
 import { DeletionHealthIndicator } from './indicators/deletion.health';
 import { RbacHealthIndicator } from './indicators/rbac.health';
+import { TransformationsHealthIndicator } from './indicators/transformations.health';
 
 /** A DB that doesn't answer a `SELECT 1` within this time counts as down for readiness. */
 const DB_PING_TIMEOUT_MS = 1000;
@@ -18,6 +19,7 @@ export class HealthService {
     private readonly db: TypeOrmHealthIndicator,
     private readonly rbac: RbacHealthIndicator,
     private readonly deletion: DeletionHealthIndicator,
+    private readonly transformations: TransformationsHealthIndicator,
   ) {}
 
   getEmptyResponse(): HealthCheckResult {
@@ -42,6 +44,7 @@ export class HealthService {
       () => this.rbac.routeDeclarations('route_declarations'),
       () => this.rbac.snapshot('rbac_snapshot'),
       () => this.deletion.erasers('deletion_erasers'),
+      () => this.transformations.permissions('transformations_permission'),
     ]);
   }
 }

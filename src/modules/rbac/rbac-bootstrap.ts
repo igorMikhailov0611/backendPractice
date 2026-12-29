@@ -4,7 +4,7 @@
  */
 import { UserStatus } from '@/modules/users/entities/user.entity';
 
-/** permission → its actions. Only `rbac` and `users`: transformations seeds its own later (plan, "Where we depart"). */
+/** permission → its actions. Only `rbac` and `users`: `transformations` is seeded by its own module (TransformationPermissionSeeder). */
 export const SEED_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   rbac: ['manage'],
   users: [

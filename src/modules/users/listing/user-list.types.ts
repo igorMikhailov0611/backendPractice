@@ -1,14 +1,17 @@
+import type { ListOrder, ListSort } from '@/core/pagination/signed-list-cursor';
+
 import { UserStatus } from '../entities/user.entity';
 
 /**
  * Shared shapes of `GET /admin/users` (listing doc 1.3.1). The whitelists are runtime arrays, so the
  * DTO (C4), the cursor (C3) and the service's ORDER BY map (C5) all check against the same values.
  */
-export const LIST_SORTS = ['createdAt', 'id'] as const;
-export type ListSort = (typeof LIST_SORTS)[number];
-
-export const LIST_ORDERS = ['asc', 'desc'] as const;
-export type ListOrder = (typeof LIST_ORDERS)[number];
+export {
+  LIST_ORDERS,
+  LIST_SORTS,
+  type ListOrder,
+  type ListSort,
+} from '@/core/pagination/signed-list-cursor';
 
 export const LIST_SEARCH_FIELDS = ['id', 'email', 'displayName'] as const;
 export type ListSearchField = (typeof LIST_SEARCH_FIELDS)[number];

@@ -44,6 +44,28 @@ describe('JobScheduler', () => {
     expect(registry.getIntervals()).toEqual(['cleanup']);
   });
 
+  it('atStart → also runs at once, without overlapping the first interval', async () => {
+    let finish!: () => void;
+    const tick = jest.fn(
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    );
+
+    scheduler('true').every('retention', 1000, tick, { atStart: true });
+    expect(tick).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(tick).toHaveBeenCalledTimes(1); // the first run is still going
+
+    finish();
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(tick).toHaveBeenCalledTimes(2);
+  });
+
+  it('atStart with JOBS_ENABLED=false → does not run either', () => {
+    const tick = jest.fn();
+    scheduler('false').every('retention', 1000, tick, { atStart: true });
+    expect(tick).not.toHaveBeenCalled();
+  });
+
   it('a run still in progress → the next firing is skipped (no overlap)', async () => {
     let finish!: () => void;
     const tick = jest.fn(

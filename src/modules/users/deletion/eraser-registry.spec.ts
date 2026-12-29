@@ -11,6 +11,7 @@ describe('EraserRegistry (deletion doc 1.6: readiness needs every required erase
     const list = [
       eraser('profile_photo'),
       eraser('login_failures'),
+      eraser('transformations'),
       eraser('extra'),
     ];
     const registry = new EraserRegistry(list);
@@ -19,6 +20,7 @@ describe('EraserRegistry (deletion doc 1.6: readiness needs every required erase
     expect(registry.erasers.map((e) => e.name)).toEqual([
       'profile_photo',
       'login_failures',
+      'transformations',
       'extra',
     ]);
   });
@@ -26,7 +28,11 @@ describe('EraserRegistry (deletion doc 1.6: readiness needs every required erase
   it('not ready with an empty registry', () => {
     const registry = new EraserRegistry([]);
     expect(registry.ready).toBe(false);
-    expect(registry.missing).toEqual(['profile_photo', 'login_failures']);
+    expect(registry.missing).toEqual([
+      'profile_photo',
+      'login_failures',
+      'transformations',
+    ]);
   });
 
   it('not ready when a required eraser is missing, even if others exist', () => {
@@ -35,6 +41,6 @@ describe('EraserRegistry (deletion doc 1.6: readiness needs every required erase
       eraser('something_else'),
     ]);
     expect(registry.ready).toBe(false);
-    expect(registry.missing).toEqual(['login_failures']);
+    expect(registry.missing).toEqual(['login_failures', 'transformations']);
   });
 });

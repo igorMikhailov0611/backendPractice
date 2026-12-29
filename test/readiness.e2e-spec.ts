@@ -7,6 +7,8 @@ import { DataSource } from 'typeorm';
 import { PolicyLoader } from '@/modules/rbac/policy-loader.service';
 import { RbacService } from '@/modules/rbac/rbac.service';
 
+import { TransformationPermissionSeeder } from '@/modules/transformations/permissions/transformation-permission-seeder.service';
+
 import { createE2eApp, resetDatabase } from './e2e/app';
 
 /**
@@ -28,6 +30,11 @@ describe('GET /health/ready (e2e, RBAC Step 13)', () => {
     });
     beforeEach(async () => {
       await resetDatabase(app);
+      // Readiness needs the `transformations` permission, and its seed needs the role `user`.
+      await app
+        .get(DataSource)
+        .query(`INSERT INTO roles (name) VALUES ('user')`);
+      await app.get(TransformationPermissionSeeder).run();
     });
     afterEach(() => jest.restoreAllMocks());
 

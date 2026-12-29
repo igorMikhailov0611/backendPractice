@@ -637,4 +637,45 @@ describe('configValidationSchema', () => {
       expect(errorPaths({ STORAGE_DRIVER: 'gcs' })).toEqual(['STORAGE_DRIVER']);
     });
   });
+
+  describe('file transformations (common doc §1.1)', () => {
+    const SOURCES = ['CSV', 'JSON', 'XML', 'YAML', 'PNG', 'JPEG', 'SVG'];
+
+    it("applies the docs' defaults: 10 MiB in, 50 MiB out, 30 s", () => {
+      const value = validate().value as unknown as Record<string, unknown>;
+
+      for (const source of SOURCES) {
+        expect(value[`TRANSFORM_MAX_INPUT_BYTES_${source}`]).toBe(10485760);
+      }
+      expect(value).toMatchObject({
+        TRANSFORM_MAX_OUTPUT_BYTES: 52428800,
+        TRANSFORM_TIMEOUT_MS: 30000,
+        TRANSFORM_MAX_CONCURRENCY: 2,
+        TRANSFORM_QUEUE_LIMIT: 20,
+      });
+      expect(value.TRANSFORM_TEMP_DIR).toMatch(/backend-practice-transform$/);
+    });
+
+    it('the timeout can be shortened but never extended past 30 s', () => {
+      expect(errorPaths({ TRANSFORM_TIMEOUT_MS: '500' })).toBeUndefined();
+      expect(errorPaths({ TRANSFORM_TIMEOUT_MS: '30001' })).toEqual([
+        'TRANSFORM_TIMEOUT_MS',
+      ]);
+    });
+
+    it.each([
+      ['TRANSFORM_MAX_INPUT_BYTES_CSV', '0'],
+      ['TRANSFORM_MAX_INPUT_BYTES_SVG', '1.5'],
+      ['TRANSFORM_MAX_OUTPUT_BYTES', '-1'],
+      ['TRANSFORM_MAX_CONCURRENCY', '0'],
+      ['TRANSFORM_QUEUE_LIMIT', '-1'],
+      ['TRANSFORM_TEMP_DIR', '  '],
+    ])('rejects %s=%p', (key, value) => {
+      expect(errorPaths({ [key]: value })).toEqual([key]);
+    });
+
+    it('accepts an empty waiting line (TRANSFORM_QUEUE_LIMIT=0)', () => {
+      expect(errorPaths({ TRANSFORM_QUEUE_LIMIT: '0' })).toBeUndefined();
+    });
+  });
 });

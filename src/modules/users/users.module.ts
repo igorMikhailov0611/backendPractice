@@ -12,6 +12,8 @@ import { RegistrationChallenge } from '@/modules/auth/entities/registration-chal
 import { MailModule } from '@/modules/mail/mail.module';
 import { UserRole } from '@/modules/rbac/entities/user-role.entity';
 import { RbacModule } from '@/modules/rbac/rbac.module';
+import { TransformationHistoryModule } from '@/modules/transformations/history/transformation-history.module';
+import { TransformationsEraser } from '@/modules/transformations/history/transformations.eraser';
 
 import { DeletionHasher } from './challenges/deletion-hasher.service';
 import { EmailChangeHasher } from './challenges/email-change-hasher.service';
@@ -74,6 +76,8 @@ import { UsersService } from './users.service';
     JobsModule,
     // AccessModule: deletion-confirm runs the protected chain inside its handler (receipt route).
     AccessModule,
+    // TransformationsEraser: conversion history is user data too. It imports no feature module: no cycle.
+    TransformationHistoryModule,
   ],
   controllers: [UsersController, DeletionController, AdminUsersController],
   providers: [
@@ -96,7 +100,7 @@ import { UsersService } from './users.service';
     {
       provide: USER_DATA_ERASERS,
       useFactory: (...erasers: UserDataEraser[]) => erasers,
-      inject: [ProfilePhotoEraser, LoginFailuresEraser],
+      inject: [ProfilePhotoEraser, LoginFailuresEraser, TransformationsEraser],
     },
     EraserRegistry,
     // The cursor signer is pure (listing plan C3); the key ring is read once here. Boot already
