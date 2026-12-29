@@ -115,6 +115,25 @@ describe('TempWorkspaces', () => {
     });
   });
 
+  it('shutdown removes the workspaces still in use, and only those', async () => {
+    const temp = make();
+    const open = await temp.create();
+    await writeFile(open.inputPath, 'half an upload');
+    await (await temp.create()).dispose();
+    const other = await make().create(); // another instance on the same machine
+
+    const closing = await temp.create();
+    void closing.dispose(); // already being deleted: the shutdown waits for it
+
+    await temp.beforeApplicationShutdown();
+    await expect(access(dirname(closing.inputPath))).rejects.toThrow();
+    await open.dispose(); // its request may still get this far
+
+    await expect(access(dirname(open.inputPath))).rejects.toThrow();
+    await expect(access(dirname(other.inputPath))).resolves.toBeUndefined();
+    expect(logs).toEqual([]);
+  });
+
   describe('sweep at startup', () => {
     it('removes only old workspaces, never fresh ones or files it did not create', async () => {
       const temp = make();

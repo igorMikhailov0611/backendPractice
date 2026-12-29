@@ -26,6 +26,12 @@ const FAKES: Record<string, Transformer['transform']> = {
     writeFileSync(String(params.pidFile), String(process.pid));
     for (;;);
   },
+  // Half a result on disk, then stuck like `loop`.
+  stall: async (_input, _params, output) => {
+    output.write('half a result');
+    await new Promise((resolve) => setTimeout(resolve, 100)); // let it reach the disk
+    for (;;);
+  },
   memory: () => {
     const hog: number[][] = [];
     for (;;) hog.push(new Array<number>(1_000_000).fill(hog.length));

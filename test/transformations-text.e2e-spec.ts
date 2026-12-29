@@ -309,7 +309,7 @@ describe('POST /api/convert (e2e, step B1)', () => {
 
       const all = lines.join('\n');
       expect(all).toMatch(/transformation\.finished .*result=success/);
-      expect(all).toMatch(/result=error errorCode=invalid_syntax/);
+      expect(all).toMatch(/result=error save=false errorCode=invalid_syntax/);
       expect(all).not.toContain('secret');
       expect(all).not.toContain(TEMP_DIR);
     });
@@ -379,10 +379,6 @@ describe('POST /api/convert (e2e, step B1)', () => {
   describe('refused before a conversion starts: no history row', () => {
     it.each<[string, Upload]>([
       ['no targetFormat', { fields: {} }],
-      [
-        'save=true, not available yet',
-        { fields: { targetFormat: 'json', save: 'true' } },
-      ],
       ['save=yes', { fields: { targetFormat: 'json', save: 'yes' } }],
       ['an unknown field', { fields: { targetFormat: 'json', other: '1' } }],
       ['an empty file', { data: '' }],

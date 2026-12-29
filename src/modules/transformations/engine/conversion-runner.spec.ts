@@ -188,12 +188,20 @@ describe('ConversionRunner', () => {
     expect(await next).toMatchObject({ ok: true });
   });
 
-  it('app shutdown kills running conversions', async () => {
+  it('app shutdown kills the running conversion and starts no other', async () => {
+    settings.TRANSFORM_MAX_CONCURRENCY = 1;
     const { result, pid } = await startLoop('pid');
+    const waiting = run('copy');
 
     runner.onModuleDestroy();
 
-    expect(await result).toEqual({ ok: false, code: 'engine_failed' });
+    const stopped = { ok: false, code: 'engine_failed' };
+    expect(await result).toEqual(stopped);
     expect(isAlive(pid)).toBe(false);
+    expect(await waiting).toEqual(stopped);
+    expect(await run('copy')).toEqual(stopped);
+    // Neither of the two ever started a child.
+    await expect(access(join(directory, 'output-1'))).rejects.toThrow();
+    await expect(access(join(directory, 'output-2'))).rejects.toThrow();
   });
 });

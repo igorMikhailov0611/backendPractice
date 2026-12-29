@@ -14,7 +14,10 @@ import {
 import { AppModule } from '@/core/app/app.module';
 import { ConfigService } from '@/core/config/config.service';
 import { Config } from '@/core/config/config.types';
-import { FASTIFY_MAX_PARAM_LENGTH } from '@/core/http/fastify.constants';
+import {
+  FASTIFY_MAX_PARAM_LENGTH,
+  FASTIFY_REQUEST_TIMEOUT_MS,
+} from '@/core/http/fastify.constants';
 import { registerMultipart } from '@/core/http/multipart';
 import { registerRequestContext } from '@/core/logging/request-context';
 
@@ -35,7 +38,10 @@ export async function createE2eApp(
   }).compile();
 
   const app = moduleRef.createNestApplication<NestFastifyApplication>(
-    new FastifyAdapter({ maxParamLength: FASTIFY_MAX_PARAM_LENGTH }),
+    new FastifyAdapter({
+      maxParamLength: FASTIFY_MAX_PARAM_LENGTH,
+      requestTimeout: FASTIFY_REQUEST_TIMEOUT_MS,
+    }),
     // Same as main.ts: StrictJsonBodyInterceptor reads `request.rawBody`.
     { rawBody: true },
   );

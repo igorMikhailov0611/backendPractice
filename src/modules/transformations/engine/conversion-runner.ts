@@ -1,4 +1,4 @@
-import { type ChildProcess, fork } from 'node:child_process';
+import { fork } from 'node:child_process';
 import { extname, join } from 'node:path';
 
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
@@ -47,7 +47,9 @@ const TS_HOOKS = [
 @Injectable()
 export class ConversionRunner implements OnModuleDestroy {
   private readonly logger = new Logger(ConversionRunner.name);
-  private readonly children = new Set<ChildProcess>();
+  /** One per job, waiting or running. */
+  private readonly active = new Set<AbortController>();
+  private closed = false;
   /** Each entry starts one waiting job. */
   private readonly waiting: (() => void)[] = [];
   private running = 0;
@@ -72,6 +74,8 @@ export class ConversionRunner implements OnModuleDestroy {
     const stop = new AbortController();
     const onGone = () => stop.abort('client_aborted');
     if (clientGone?.aborted) onGone();
+    if (this.closed) stop.abort('engine_failed');
+    this.active.add(stop);
     clientGone?.addEventListener('abort', onGone, { once: true });
     const deadline = setTimeout(
       () => stop.abort('timeout'),
@@ -95,14 +99,19 @@ export class ConversionRunner implements OnModuleDestroy {
         this.releaseSlot();
       }
     } finally {
+      this.active.delete(stop);
       clearTimeout(deadline);
       clientGone?.removeEventListener('abort', onGone);
     }
   }
 
-  /** `app.close()`: no child outlives the app. */
+  /**
+   * `app.close()`: no child outlives the app. Waiting jobs are stopped too, or each freed slot would
+   * start the next one during the shutdown.
+   */
   onModuleDestroy(): void {
-    for (const child of this.children) child.kill('SIGKILL');
+    this.closed = true;
+    for (const stop of this.active) stop.abort('engine_failed');
   }
 
   /** @returns null with a slot taken, or why there is none. */
@@ -158,7 +167,6 @@ export class ConversionRunner implements OnModuleDestroy {
         // Libraries may print pieces of the file: nothing the child prints reaches our logs.
         stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       });
-      this.children.add(child);
 
       const onStop = () => {
         result ??= failed(stop.reason as TransformErrorCode);
@@ -166,7 +174,6 @@ export class ConversionRunner implements OnModuleDestroy {
       };
       const finish = () => {
         stop.removeEventListener('abort', onStop);
-        this.children.delete(child);
         resolve(result ?? failed('engine_failed'));
       };
 

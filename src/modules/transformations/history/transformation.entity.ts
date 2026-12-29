@@ -23,6 +23,20 @@ export enum TransformationStatus {
 }
 
 /**
+ * The saved copy of a result (`save=true`, plan D2–D5). NULL = the client did not ask for one. Separate
+ * from TransformationStatus: a conversion stays `success` even when saving its result fails.
+ */
+export enum TransformationStorageStatus {
+  /** Has a key; the upload has not finished. */
+  Pending = 'pending',
+  Stored = 'stored',
+  /** Given up. Keeps its key: an upload that timed out may still have arrived. */
+  Failed = 'failed',
+  /** Deleted by the retention job (also what was left of a `failed` one). The only state without a key. */
+  Expired = 'expired',
+}
+
+/**
  * One finished conversion attempt (common doc "Model", table `transformations`). Metadata only: never
  * content, the original file name, a temp path or a library message.
  *
@@ -32,6 +46,15 @@ export enum TransformationStatus {
 @Entity({ name: 'transformations' })
 // Common doc 1.6. Column order matters: one user's rows, already sorted for keyset pagination.
 @Index('IDX_transformations_user_created', ['userId', 'createdAt', 'id'])
+// The uploader asks for old `pending` rows every 15 s. Partial: it holds only the few rows still waiting,
+// however long the history gets.
+@Index('IDX_transformations_storage_pending', ['completedAt'], {
+  where: `"storage_status" = 'pending'`,
+})
+// The daily retention job: "the oldest saved files". Partial: most conversions are never saved.
+@Index('IDX_transformations_storage_retention', ['completedAt'], {
+  where: `"storage_key" IS NOT NULL`,
+})
 @Check(
   'CHK_transformations_outcome',
   `("status" = 'success' AND "output_size" IS NOT NULL AND "error_code" IS NULL) OR ("status" = 'error' AND "output_size" IS NULL AND "error_code" IS NOT NULL)`,
@@ -43,6 +66,16 @@ export enum TransformationStatus {
 @Check(
   'CHK_transformations_sizes',
   `"input_size" >= 0 AND ("output_size" IS NULL OR "output_size" >= 0) AND "duration_ms" >= 0`,
+)
+// Has a key ⇔ there may be a file. So `storage_key IS NOT NULL` finds every file that must be deleted.
+// Written so that it is never NULL: a CHECK lets NULL pass.
+@Check(
+  'CHK_transformations_storage_key',
+  `("storage_key" IS NOT NULL) = ("storage_status" IS NOT NULL AND "storage_status" <> 'expired')`,
+)
+@Check(
+  'CHK_transformations_storage_success',
+  `"storage_status" IS NULL OR "status" = 'success'`,
 )
 @Check('CHK_transformations_completed', `"completed_at" >= "created_at"`)
 export class Transformation {
@@ -109,4 +142,26 @@ export class Transformation {
 
   @Column({ name: 'completed_at', type: 'timestamptz' })
   completedAt: Date;
+
+  /**
+   * Where the saved copy is. Internal: never in a response or a log. UNIQUE, so deleting one row's file
+   * can never take another row's.
+   */
+  @Column({
+    name: 'storage_key',
+    type: 'varchar',
+    length: 512,
+    nullable: true,
+  })
+  @Index('UQ_transformations_storage_key', { unique: true })
+  storageKey: string | null;
+
+  @Column({
+    name: 'storage_status',
+    type: 'enum',
+    enum: TransformationStorageStatus,
+    enumName: 'transformation_storage_status',
+    nullable: true,
+  })
+  storageStatus: TransformationStorageStatus | null;
 }

@@ -158,7 +158,7 @@ export interface Config {
   /** `kid` used to sign NEW cursors; must be one of the kids in USER_LIST_CURSOR_HMAC_KEYS */
   USER_LIST_CURSOR_ACTIVE_KEY_ID: string;
   /**
-   * Cursor key ring `kid:base64,kid:base64`: each key >= 32 decoded bytes, unique kids, distinct from
+   * Cursor key ring (also for GET /api/transformations/history, under its own domain) `kid:base64,kid:base64`: each key >= 32 decoded bytes, unique kids, distinct from
    * every other crypto key. Keep a rotated-out key >= 15 min 30 s (cursor TTL + clock skew).
    */
   USER_LIST_CURSOR_HMAC_KEYS: string;

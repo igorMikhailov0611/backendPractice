@@ -92,7 +92,8 @@ export class ConvertController {
         save: {
           type: 'string',
           enum: ['true', 'false'],
-          description: 'Only "false" for now: "true" answers 400',
+          description:
+            'Keep a copy of the result for 90 days. It is stored after the response: see `storageStatus` in the history. Default: false',
         },
       },
     },

@@ -7,3 +7,10 @@
  * params. Used by main.ts AND the e2e app, so the tests run with the same router as production.
  */
 export const FASTIFY_MAX_PARAM_LENGTH = 256;
+
+/**
+ * Longest time to receive one whole request, headers and body. Node's own default, which Fastify turns
+ * off (0 = wait for ever). Without it a client that stops halfway through an upload keeps its connection
+ * and its temp folder until the process ends. 5 minutes is enough for 10 MiB at 0.3 Mbit/s.
+ */
+export const FASTIFY_REQUEST_TIMEOUT_MS = 300_000;

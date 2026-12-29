@@ -40,7 +40,7 @@ export const USER_DATA_ERASERS = Symbol('USER_DATA_ERASERS');
  * otherwise):
  * - `profile_photo`:  the users module's photo object in storage;
  * - `login_failures`: the auth module's failed-login rows (email hash + IP) for the account's email;
- * - `transformations`: the transformations module's history rows.
+ * - `transformations`: the transformations module's saved files and history rows.
  * The `users` row itself is anonymized by the worker's final transaction, and the challenges are
  * deleted there too: neither needs an eraser.
  */

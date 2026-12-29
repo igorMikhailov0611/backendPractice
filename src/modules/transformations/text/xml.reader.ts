@@ -1,8 +1,7 @@
-import { SaxesParser } from 'saxes';
-
 import { TransformFailure } from '../transformer';
 import { decodeText } from './decode-text';
 import { MAX_DEPTH, type TextReader } from './text-document';
+import { strictXmlParser } from './xml-syntax';
 import { xmlToTable } from './xml-table';
 
 /** An element that is still open. */
@@ -18,33 +17,15 @@ interface OpenElement {
  * XML → tree (text doc "XML"): `<a x="1">t<b/><b/></a>` → `{a: {"@x": "1", "#text": "t", b: ["", ""]}}`.
  * All values stay strings, as in CSV: XML itself has no numbers.
  *
- * XXE is impossible here. `saxes` never opens a file or URL and knows only the five built-in entities.
- * Any DOCTYPE is refused as well, although we would not use it: it has no place in a data file.
- *
- * `saxes` reports elements as it meets them (like DOM events, without a DOM); this only assembles the
- * tree. It checks well-formedness fully: one root, matching tags, no repeated attributes.
+ * `strictXmlParser` does the parsing and refuses anything unsafe; this only assembles the tree.
  *
  * Lost: comments, processing instructions, and the position of text between child elements.
  */
 export const xmlReader: TextReader = {
   async read(input) {
-    const parser = new SaxesParser();
+    const parser = strictXmlParser();
     const open: OpenElement[] = [];
     let root: Record<string, unknown> = {};
-
-    parser.on('error', () => {
-      // Its message quotes the file.
-      throw new TransformFailure('invalid_syntax');
-    });
-    parser.on('doctype', () => {
-      throw new TransformFailure('unsafe_content');
-    });
-    parser.on('xmldecl', ({ encoding }) => {
-      // The bytes were read as UTF-8. A file that says otherwise would give wrong letters.
-      if (encoding && !/^(utf-8|us-ascii)$/i.test(encoding)) {
-        throw new TransformFailure('invalid_encoding');
-      }
-    });
 
     parser.on('opentag', ({ name, attributes }) => {
       if (open.length > MAX_DEPTH) {

@@ -14,7 +14,10 @@ import { AppModule } from './core/app/app.module';
 import { ConfigService } from '@/core/config/config.service';
 import { parseTrustedOrigins } from '@/core/config/config.validation';
 import { setupApiDocs } from '@/core/docs/api-docs';
-import { FASTIFY_MAX_PARAM_LENGTH } from '@/core/http/fastify.constants';
+import {
+  FASTIFY_MAX_PARAM_LENGTH,
+  FASTIFY_REQUEST_TIMEOUT_MS,
+} from '@/core/http/fastify.constants';
 import { registerMultipart } from '@/core/http/multipart';
 import { AppLogger } from '@/core/logging/app-logger';
 import { registerRequestContext } from '@/core/logging/request-context';
@@ -24,7 +27,10 @@ async function bootstrap() {
 
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter({ maxParamLength: FASTIFY_MAX_PARAM_LENGTH }),
+    new FastifyAdapter({
+      maxParamLength: FASTIFY_MAX_PARAM_LENGTH,
+      requestTimeout: FASTIFY_REQUEST_TIMEOUT_MS,
+    }),
     // Config is only available once the app exists. Startup lines are held back until
     // useLogger() below, so they also come out in the configured format.
     // rawBody: keep the JSON bytes as `request.rawBody`, so StrictJsonBodyInterceptor can find
@@ -70,6 +76,10 @@ async function bootstrap() {
   });
 
   setupApiDocs(app, configService);
+
+  // SIGTERM / SIGINT → the shutdown hooks run: conversions are stopped and recorded, temp folders deleted.
+  // Without it Node exits at once, and no cleanup code runs.
+  app.enableShutdownHooks();
 
   const port = configService.get('PORT');
 

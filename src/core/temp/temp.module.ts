@@ -1,10 +1,11 @@
 import { Module } from '@nestjs/common';
 
+import { KeptFiles } from './kept-files';
 import { TempWorkspaces } from './temp-workspace';
 
-/** Import it where a request needs scratch files, and inject `TempWorkspaces`. */
+/** `TempWorkspaces`: scratch files of one request. `KeptFiles`: files that wait for a background job. */
 @Module({
-  providers: [TempWorkspaces],
-  exports: [TempWorkspaces],
+  providers: [TempWorkspaces, KeptFiles],
+  exports: [TempWorkspaces, KeptFiles],
 })
 export class TempModule {}

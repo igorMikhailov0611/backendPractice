@@ -1,16 +1,11 @@
+import { CURSOR_TIMESTAMP_SQL } from '@/core/pagination/cursor-timestamp';
+
 import type { ListPosition } from './user-list-cursor';
 import type {
   ListOrder,
   ListSort,
   NormalizedListQuery,
 } from './user-list.types';
-
-/**
- * `created_at` as the cursor needs it: UTC with all 6 fraction digits. A JS `Date` would cut the
- * microseconds, and the keyset `(created_at, id) < (:a, :b)` would then skip rows inside that gap.
- */
-export const CURSOR_TIMESTAMP_SQL = (column: string): string =>
-  `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
 /** First page: the DB clock (listing doc 1.3.1 step 4), in the same format as the cursor. */
 export const SNAPSHOT_SQL = `SELECT ${CURSOR_TIMESTAMP_SQL('now()')} AS "snapshotAt"`;

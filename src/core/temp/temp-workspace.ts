@@ -1,3 +1,4 @@
+import { createWriteStream } from 'node:fs';
 import {
   chmod,
   lstat,
@@ -10,8 +11,10 @@ import {
 } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 import {
+  type BeforeApplicationShutdown,
   HttpStatus,
   Injectable,
   Logger,
@@ -47,6 +50,12 @@ export interface TempWorkspace {
   readonly inputPath: string;
   readonly outputPath: string;
   /**
+   * Writes `source` to the output file, to the end. `source` is closed whatever happens.
+   * @returns the number of bytes.
+   * @throws the error of either side, or an AbortError.
+   */
+  fillOutput(source: Readable, signal: AbortSignal): Promise<number>;
+  /**
    * Opens the finished output for reading. The stream survives `dispose()`: an open file keeps its data
    * after its name is deleted (POSIX). It closes itself at the end or when destroyed.
    * @throws ApiException 503 when it cannot be opened.
@@ -63,9 +72,13 @@ export interface TempWorkspace {
  * Usage: `const ws = await workspaces.create(); try { … } finally { await ws.dispose(); }`
  */
 @Injectable()
-export class TempWorkspaces implements OnApplicationBootstrap {
+export class TempWorkspaces
+  implements OnApplicationBootstrap, BeforeApplicationShutdown
+{
   private readonly logger = new Logger(TempWorkspaces.name);
   private readonly root: string;
+  /** `dispose` of every workspace that still exists, also while it is being deleted. */
+  private readonly inUse = new Set<() => Promise<void>>();
 
   constructor(config: ConfigService) {
     // Fixed once at startup, so a later process.chdir() cannot move it.
@@ -75,6 +88,14 @@ export class TempWorkspaces implements OnApplicationBootstrap {
   /** Leftovers of a process that was killed before its `finally` blocks ran. */
   async onApplicationBootstrap(): Promise<void> {
     await this.sweep();
+  }
+
+  /**
+   * A normal shutdown (SIGTERM) does not wait for every request, e.g. a stalled upload, so their
+   * `finally` blocks may never run. The sweep covers only what no code can: a crash or SIGKILL.
+   */
+  async beforeApplicationShutdown(): Promise<void> {
+    await Promise.all([...this.inUse].map((dispose) => dispose()));
   }
 
   /** @throws ApiException 503 when the directory cannot be created (doc 1.4: temporary area unavailable). */
@@ -89,10 +110,26 @@ export class TempWorkspaces implements OnApplicationBootstrap {
       throw tempUnavailable();
     }
 
+    // One deletion, however often it is asked for: the request and a shutdown may both want it, and the
+    // shutdown must then wait for the one already running.
+    let removal: Promise<void> | undefined;
+    const dispose = () =>
+      (removal ??= this.remove(directory).then(
+        () => void this.inUse.delete(dispose),
+      ));
+    this.inUse.add(dispose);
     const outputPath = join(directory, 'output');
     return {
       inputPath: join(directory, 'input'),
       outputPath,
+      fillOutput: async (source, signal) => {
+        const target = createWriteStream(outputPath, {
+          flags: 'wx',
+          mode: 0o600,
+        });
+        await pipeline(source, target, { signal });
+        return target.bytesWritten;
+      },
       openOutput: async () => {
         try {
           return (await open(outputPath, 'r')).createReadStream();
@@ -101,7 +138,7 @@ export class TempWorkspaces implements OnApplicationBootstrap {
           throw tempUnavailable();
         }
       },
-      dispose: () => this.remove(directory),
+      dispose,
     };
   }
 

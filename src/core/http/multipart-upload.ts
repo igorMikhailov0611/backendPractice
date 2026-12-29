@@ -151,7 +151,7 @@ export async function readUpload<TField extends string, TFile>(
  * mid-send, and many clients then report a broken connection, never the 413.
  *
  * `unpipe` first: the bytes must not reach the parser, and the parser's own later `unpipe` would pause
- * the request again. Bounded by Node's `requestTimeout`. Also used by the photo upload.
+ * the request again. Bounded by FASTIFY_REQUEST_TIMEOUT_MS. Also used by the photo upload.
  */
 export function discardRest(request: FastifyRequest): void {
   request.raw.unpipe();

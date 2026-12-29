@@ -1,5 +1,7 @@
 import sharp from 'sharp';
 
+import { type RasterFormat, sniffFormat } from '@/core/images/sniff-format';
+
 /** Update doc 1.3.4 file rules. One place for every number, so tests and docs read the same values. */
 export const PHOTO_MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 export const PHOTO_MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
@@ -9,10 +11,8 @@ export const PHOTO_MAX_SIDE = 4096;
 export const PHOTO_FRAME = 1024;
 export const PHOTO_OUTPUT_TYPE = 'image/webp';
 
-export type PhotoFormat = 'jpeg' | 'png' | 'webp';
-
 /** The only declared MIME type accepted for each container. */
-const MIME_OF: Record<PhotoFormat, string> = {
+const MIME_OF: Record<RasterFormat, string> = {
   jpeg: 'image/jpeg',
   png: 'image/png',
   webp: 'image/webp',
@@ -32,42 +32,6 @@ export type PhotoRejection =
 export type PhotoResult =
   | { ok: true; webp: Buffer; width: number; height: number }
   | { ok: false; reason: PhotoRejection };
-
-/**
- * The container by its first bytes ("magic numbers"), never by the name or the client's MIME:
- * - JPEG: FF D8 FF
- * - PNG:  89 'PNG' 0D 0A 1A 0A
- * - WebP: 'RIFF' <4-byte size> 'WEBP'
- * Anything else (GIF, SVG, AVIF, HEIC, a renamed HTML file…) → null. This check also keeps SVG away
- * from sharp, whose libvips build CAN decode SVG (librsvg): XML with external references is not
- * something to feed a decoder on the server.
- */
-export function sniffFormat(bytes: Buffer): PhotoFormat | null {
-  if (
-    bytes.length >= 3 &&
-    bytes[0] === 0xff &&
-    bytes[1] === 0xd8 &&
-    bytes[2] === 0xff
-  ) {
-    return 'jpeg';
-  }
-  if (
-    bytes.length >= 8 &&
-    bytes
-      .subarray(0, 8)
-      .equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
-  ) {
-    return 'png';
-  }
-  if (
-    bytes.length >= 12 &&
-    bytes.toString('latin1', 0, 4) === 'RIFF' &&
-    bytes.toString('latin1', 8, 12) === 'WEBP'
-  ) {
-    return 'webp';
-  }
-  return null;
-}
 
 /**
  * Upload bytes → one safe WebP (update doc 1.3.4 "File rules" 2–5). Pure apart from CPU work: no

@@ -1072,6 +1072,71 @@ describe('User deletion (e2e, plan Steps B3–B9)', () => {
       ).toBe('succeeded');
     });
 
+    describe('saved conversion results (transformations plan D2)', () => {
+      const save = async (userId: string) => {
+        const id = randomUUID();
+        const key = `transformations/${id}`;
+        const written = await app
+          .get(StorageAdapter)
+          .write(key, Buffer.from('result'), 'application/json');
+        expect(written.status).toBe('written');
+        await db.query(
+          `INSERT INTO transformations (id, user_id, type, source_format, target_format, status,
+             input_size, output_size, duration_ms, created_at, completed_at, storage_key, storage_status)
+           VALUES ($1, $2, 'file', 'csv', 'json', 'success', 1, 6, 1, now(), now(), $3, 'stored')`,
+          [id, userId, key],
+        );
+        return key;
+      };
+      const isStored = async (key: string) => {
+        const found = await app.get(StorageAdapter).read(key);
+        if (found.status === 'found') found.stream.destroy();
+        return found.status === 'found';
+      };
+      const rowsOf = (userId: string) =>
+        db.query<unknown[]>(
+          'SELECT 1 FROM transformations WHERE user_id = $1',
+          [userId],
+        );
+
+      it("the user's files and rows are gone, another user's stay", async () => {
+        const mine = [await save(plain.id), await save(plain.id)];
+        const foreign = await save(admin.id);
+        const job = newKey();
+        await adminDelete(admin, plain.id, job);
+
+        expect((await tick()).succeeded).toBe(1);
+
+        for (const key of mine) expect(await isStored(key)).toBe(false);
+        expect(await rowsOf(plain.id)).toEqual([]);
+        expect(await isStored(foreign)).toBe(true);
+        expect(await rowsOf(admin.id)).toHaveLength(1);
+        await app.get(StorageAdapter).delete(foreign);
+      });
+
+      it('storage down: the row survives with its key, and the retry finishes the job', async () => {
+        const key = await save(plain.id);
+        const job = newKey();
+        await adminDelete(admin, plain.id, job);
+        const down = jest
+          .spyOn(app.get(StorageAdapter), 'delete')
+          .mockResolvedValue({ status: 'unavailable' });
+
+        expect((await tick()).retried).toBe(1);
+        expect(await rowsOf(plain.id)).toHaveLength(1);
+        expect((await jobRow(job)).last_error_code).toBe('storage_unavailable');
+
+        down.mockRestore();
+        await db.query(
+          'UPDATE deletion_jobs SET next_attempt_at = now() WHERE id = $1',
+          [job],
+        );
+        expect((await tick()).succeeded).toBe(1);
+        expect(await isStored(key)).toBe(false);
+        expect(await rowsOf(plain.id)).toEqual([]);
+      });
+    });
+
     it('the old email can register again: a NEW id, and nothing of the old account', async () => {
       expect((await adminDelete(admin, plain.id, newKey())).statusCode).toBe(
         202,

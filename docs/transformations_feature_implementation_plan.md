@@ -19,7 +19,8 @@ the RBAC seed and the deletion eraser list.
 
 | Topic | Decision |
 | --- | --- |
-| Scope | Convert + record history. No history/download endpoints. `save` accepts `true`/`false`, but `true` → 400 until doc 2.4 arrives |
+| Scope | Parts A–C: convert + record history. `save=true` works since step D3 |
+| Missing docs | The mentor's docs refer to `2.4` (storage), which we do not have, nor a history doc. Part D follows spec §5 plus our own choices, marked below. If the docs arrive, they win |
 | Isolation | A limited number of short-lived child processes, not worker threads |
 | JSON/YAML → XML | Needs an object with exactly one top-level key (the root element), otherwise 400 |
 
@@ -150,9 +151,61 @@ New dependencies: `csv-parse`, `csv-stringify`, `yaml`, `saxes`, `fast-xml-parse
 CommonJS build). `saxes` has had no release since 2022; I use it because it is strict about well-formed XML, which
 `fast-xml-parser` alone is not known for.
 
+## Part D — History and saved files
+
+Spec §5 "Transformation History & Storage Retention" is the source, with common doc 4.2.0 §1.1 for the permissions:
+
+> "**History (`GET /api/transformations/history`)**: Requires `transformations@history` (or `transformations@history_any`).
+> Keyset pagination over `(created_at, id)` with HMAC cursor signing and `snapshotAt`."
+
+Where it is silent, **we decided** (check these first if the mentor's docs arrive):
+
+| Topic | Decision |
+| --- | --- |
+| Page | `limit` 1–100, default 20; newest first, no other order; no `totalCount` |
+| Item | `id type sourceFormat targetFormat status inputSize outputSize durationMs errorCode storageStatus createdAt completedAt`. Never `user_id` or `storage_key` |
+| Another user's history | `?userId=`: the route needs `history`, another user also `history_any`. Without it → 403, whether the user exists or not; with it, unknown user → 404 |
+| Cursor | The user list's mechanism, moved to `src/core/pagination/`. Same key ring (`USER_LIST_CURSOR_*`), separate signing domain; bound to `userId` and `limit`; 15 minutes |
+| `snapshotAt` | The app clock, because the app sets `created_at` here. The user list uses the DB clock for the same reason |
+| Download of another user's file | `?userId=`, like the history: needs `download_any`, checked before the lookup (common doc §1.1). Without `userId`, someone else's item is a 404 like an unknown one |
+| Saved file: `pending` / `expired` / `failed` or never saved | 409 `conflict` / 410 `gone` (a new code) / 404 `not_found` |
+| How the file is sent | Storage → temp file → client. The S3 client drops connections idle for 5 s, so a slow client would get a broken file; and a storage failure halfway is still a clean 503 |
+| `stored`, but missing in storage | 503 and an error line: our fault, not the client's |
+| Upload keeps failing | A retry every 15 s for 24 h, then the save is `failed`; the conversion stays `success` |
+
+**Storage columns (D2).** `storage_key` and `storage_status` in `transformations`, one row = at most one file:
+
+| `storage_status` | `storage_key` | Meaning |
+| --- | --- | --- |
+| `null` | `null` | not asked to save |
+| `pending` | set | upload not finished |
+| `stored` | set | can be downloaded |
+| `failed` | set | given up; the key stays, because a timed-out upload may still have arrived |
+| `expired` | `null` | removed by retention, also what was left of a `failed` one |
+
+CHECKs enforce the table, and that only a `success` can be saved. The eraser deletes each file before its row, in batches, and
+keeps its progress when storage fails halfway.
+
+**Background upload (D3).** The finished file moves to `TRANSFORM_TEMP_DIR/kept/`, then its `pending` row is committed, then the
+client gets its file. `SavedResultUploader` goes through that folder every 15 s: upload → `stored` → delete the local file.
+
+- The folder is the queue. Only the instance that has a file can upload it, so nothing is claimed in the database.
+- The local file has the same name as the object and is deleted last, so a crash at any point is repaired by the next pass.
+- The account is deleted during an upload: the update finds no row, and the uploader deletes the object it has just written.
+- A file without a row for 5 minutes (failed request, deleted account) is discarded, together with its object.
+
+Known limits: a copy is lost if its disk is lost before the upload (→ `failed` after 24 h), so production needs a volume that
+survives restarts. An object can be orphaned only if the account is deleted during its upload AND that disk is lost. There is
+no storage quota per user, and no limit for `kept/` while storage is down. The uploader holds one result in memory at a time.
+
+**Retention (D5).** `SavedResultRetention` deletes the **files** of `stored` and `failed` rows 90 days after `completed_at`, and
+marks the rows `expired`. The rows stay until the user is deleted. It runs every 24 h (spec §5) and once at every start: a 24 h
+timer never fires in a process that is restarted daily. A file that cannot be deleted is skipped and tried again by the next
+run; when a whole batch fails, storage is down and the run ends.
+
 ## Audit
 
-`transformation.finished requestId transformationId userId type source target inputSize outputSize [width height] result
+`transformation.finished requestId transformationId userId type source target inputSize outputSize [width height] result save
 errorCode durationMs`, and `transformation.rejected` for step 1–2 failures. Never the file name, content, options or temp path.
 
 ## Steps
@@ -176,6 +229,11 @@ After each step: `npm run build`, related tests, a manual check, and a per-file 
 | C2 | SVG checker | unit: one test per forbidden construct |
 | C3 | SVG rendering | e2e: both SVG directions, all sizing rules |
 | C4 | Hardening | temp dir empty after every outcome; no content in logs; `test:cov` ≥ 80% |
+| D1 | `GET /api/transformations/history` | e2e: own / other / unknown user, walk without gaps or repeats, foreign and tampered cursors → 400 |
+| D2 | Storage columns (key, storage status); eraser deletes files before rows | `migration:run` / `revert`; deletion e2e: file gone, repeat succeeds |
+| D3 | `save=true` + background upload worker | e2e: response does not wait; storage down → retry; crash → no orphan file |
+| D4 | `GET /api/transformations/history/{itemId}/download` | e2e: own / foreign / pending / expired |
+| D5 | Retention job, every 24 h | e2e: 90-day-old file removed, row marked expired |
 
 ## End-to-end check
 
@@ -191,5 +249,5 @@ npm run lint && npm run test:cov && npm run test:e2e
 
 ## Out of scope
 
-`save=true`, history and download endpoints, the retention worker (docs 2.3/2.4 needed); a per-user conversion rate limit
-(the docs set none; the slot limit and the global IP limit apply); raster → SVG.
+A per-user conversion limit (the docs set none; the slot limit and the global IP limit apply, but one user can fill the queue
+for everyone); raster → SVG.

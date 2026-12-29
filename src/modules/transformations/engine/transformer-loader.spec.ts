@@ -1,5 +1,6 @@
 import { Readable, Writable } from 'node:stream';
 
+import { IMAGE_DIRECTIONS } from '../images/image-formats';
 import { TEXT_DIRECTIONS } from '../text/text-formats';
 import { loadTransformer } from './transformer-loader';
 
@@ -29,16 +30,22 @@ const jsonToCsv = (input: string) => convert('json', 'csv', input);
 const failsWith = (code: string) => ({ code }) as unknown as Error;
 
 describe('loadTransformer', () => {
-  it.each(TEXT_DIRECTIONS.map(({ source, target }) => [source, target]))(
-    '%s → %s, offered by the API, has a converter',
-    (source, target) => {
-      expect(loadTransformer(source, target)).toBeDefined();
-    },
-  );
+  it.each(
+    [...TEXT_DIRECTIONS, ...IMAGE_DIRECTIONS].map(({ source, target }) => [
+      source,
+      target,
+    ]),
+  )('%s → %s, offered by the API, has a converter', (source, target) => {
+    expect(loadTransformer(source, target)).toEqual({
+      transform: expect.any(Function) as unknown,
+    });
+  });
 
   it('an unknown format has none', () => {
     expect(loadTransformer('exe', 'json')).toBeUndefined();
     expect(loadTransformer('csv', 'exe')).toBeUndefined();
+    expect(loadTransformer('png', 'svg')).toBeUndefined();
+    expect(loadTransformer('png', 'json')).toBeUndefined();
   });
 });
 

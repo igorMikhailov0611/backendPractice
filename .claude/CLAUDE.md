@@ -57,7 +57,8 @@ no `totalCount`). The reconciled decisions are in
 [docs/transformations_text_requirements.md](../docs/transformations_text_requirements.md) and
 [docs/transformations_images_requirements.md](../docs/transformations_images_requirements.md) win over the spec
 (conversions run in killable child processes, whole documents are loaded only there, temp files live in `TempWorkspace`,
-history failure → 503, `save=true` → 400 until the storage doc arrives). The reconciled decisions are in
+history failure → 503). No mentor doc covers saved results and the history (`save=true`, `GET /api/transformations/history`,
+`/history/{itemId}/download`, 90-day retention): they follow spec §5 and Part D of the plan. The reconciled decisions are in
 [docs/transformations_feature_implementation_plan.md](../docs/transformations_feature_implementation_plan.md).
 
 ## Who you are working with

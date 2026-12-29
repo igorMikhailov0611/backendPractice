@@ -28,8 +28,17 @@ export class JobScheduler {
     private readonly config: ConfigService,
   ) {}
 
-  /** @returns whether the job was scheduled (false when jobs are disabled). */
-  every(name: string, intervalMs: number, tick: Tick): boolean {
+  /**
+   * @param options.atStart also run once now. For long intervals: the timer first fires after a full
+   * interval, so in a process that restarts more often than that it would never fire.
+   * @returns whether the job was scheduled (false when jobs are disabled).
+   */
+  every(
+    name: string,
+    intervalMs: number,
+    tick: Tick,
+    { atStart = false }: { atStart?: boolean } = {},
+  ): boolean {
     if (String(this.config.get('JOBS_ENABLED')) !== 'true') {
       return false;
     }
@@ -55,6 +64,7 @@ export class JobScheduler {
       setInterval(() => void run(), intervalMs),
     );
     this.logger.log(`job.scheduled name=${name} intervalMs=${intervalMs}`);
+    if (atStart) void run(); // not awaited: the app does not wait for it to start serving
     return true;
   }
 }

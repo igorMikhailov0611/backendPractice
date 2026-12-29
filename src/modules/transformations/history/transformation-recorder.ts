@@ -7,12 +7,17 @@ import { UserStatus } from '@/modules/users/entities/user.entity';
 import {
   Transformation,
   TransformationStatus,
+  TransformationStorageStatus,
   TransformationType,
 } from './transformation.entity';
 
-/** A union, so "success with an error code" does not compile. The table's CHECK says the same in SQL. */
+/**
+ * `storageKey` = the client asked to save the result: the row starts as `pending`.
+ * A union, so "success with an error code" does not compile, nor does saving a failed conversion.
+ * The table's CHECKs say the same in SQL.
+ */
 export type AttemptOutcome =
-  | { status: 'success'; outputSize: number }
+  | { status: 'success'; outputSize: number; storageKey?: string }
   | { status: 'error'; errorCode: string };
 
 export interface FinishedAttempt {
@@ -57,6 +62,8 @@ export class TransformationRecorder {
       }
 
       const { outcome } = attempt;
+      const storageKey =
+        (outcome.status === 'success' && outcome.storageKey) || null;
       await manager.insert(Transformation, {
         id: attempt.id,
         userId: attempt.userId,
@@ -70,6 +77,8 @@ export class TransformationRecorder {
             : TransformationStatus.Error,
         outputSize: outcome.status === 'success' ? outcome.outputSize : null,
         errorCode: outcome.status === 'error' ? outcome.errorCode : null,
+        storageKey,
+        storageStatus: storageKey ? TransformationStorageStatus.Pending : null,
         durationMs: attempt.durationMs,
         createdAt: attempt.startedAt,
         // Derived, not a second clock reading: the three columns can never disagree.

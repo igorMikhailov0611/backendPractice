@@ -3,27 +3,11 @@ import { XMLBuilder } from 'fast-xml-parser';
 import { TransformFailure } from '../transformer';
 import type { TextWriter } from './text-document';
 import { writeText } from './write-text';
+import { escapeXml } from './xml-syntax';
 
 const mismatch = () => new TransformFailure('structure_mismatch');
 
 const DECLARATION = '<?xml version="1.0" encoding="UTF-8"?>\n';
-
-const REFERENCES: Readonly<Record<string, string>> = {
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  '\r': '&#xD;',
-  '\n': '&#xA;',
-  '\t': '&#x9;',
-};
-
-/**
- * Text can never become markup. Line breaks and tabs are written as references too, or they would
- * change: a parser turns raw ones in attributes into spaces, and a raw \r into \n.
- */
-const escape = (value: unknown): string =>
-  String(value).replace(/[&<>"\r\n\t]/g, (char) => REFERENCES[char]);
 
 /** Same convention as the reader: `@name` = attribute, `#text` = text, a list = repeated elements. */
 const builder = new XMLBuilder({
@@ -33,10 +17,10 @@ const builder = new XMLBuilder({
   // Otherwise x="true" is shortened to a bare `x`, which is HTML, not XML.
   suppressBooleanAttributes: false,
   suppressEmptyNode: true,
-  // `escape` replaces the built-in escaping, which leaves line breaks alone.
+  // `escapeXml` replaces the built-in escaping, which leaves line breaks alone.
   processEntities: false,
-  tagValueProcessor: (_name, value) => escape(value),
-  attributeValueProcessor: (_name, value) => escape(value),
+  tagValueProcessor: (_name, value) => escapeXml(value),
+  attributeValueProcessor: (_name, value) => escapeXml(value),
 });
 
 /** `Name` from the XML 1.0 specification. */

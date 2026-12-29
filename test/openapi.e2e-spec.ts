@@ -296,6 +296,40 @@ describe('OpenAPI document matches route protection (e2e, Step 14)', () => {
     });
   });
 
+  describe('conversion history (transformations plan D1)', () => {
+    const op = () =>
+      documented().get('TransformationHistoryController_getPage')!;
+
+    it('documents every status it can answer', () => {
+      expect(Object.keys(op().responses).sort()).toEqual(
+        ['200', '400', '401', '403', '404', '503'].sort(),
+      );
+    });
+
+    it('takes cursor, limit and userId, all optional', () => {
+      const params = (op().parameters ?? []) as Array<{
+        name: string;
+        in: string;
+        required?: boolean;
+      }>;
+
+      expect(params.map((p) => p.name).sort()).toEqual([
+        'cursor',
+        'limit',
+        'userId',
+      ]);
+      expect(params.every((p) => p.in === 'query' && !p.required)).toBe(true);
+    });
+  });
+
+  it('the download of a saved result documents every status it can answer (plan D4)', () => {
+    const op = documented().get('TransformationHistoryController_download')!;
+
+    expect(Object.keys(op.responses).sort()).toEqual(
+      ['200', '400', '401', '403', '404', '409', '410', '503'].sort(),
+    );
+  });
+
   it('the refresh route documents its own cookie, not the access one', () => {
     const refresh = documented().get('AuthController_refresh')!;
     expect(refresh.security).toEqual([{ refresh_token: [] }]);

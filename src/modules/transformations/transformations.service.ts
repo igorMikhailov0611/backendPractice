@@ -1,11 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 
-import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import {
+  type BeforeApplicationShutdown,
+  HttpStatus,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 
 import { ApiException } from '@/core/http/api-exception';
 import { type DeclaredFile, readUpload } from '@/core/http/multipart-upload';
+import { KeptFiles } from '@/core/temp/kept-files';
 import { type TempWorkspace, TempWorkspaces } from '@/core/temp/temp-workspace';
 
 import type { ConversionResult } from './engine/conversion-job';
@@ -15,7 +21,9 @@ import {
   TransformationRecorder,
 } from './history/transformation-recorder';
 import { TransformationType } from './history/transformation.entity';
+import { newFileName, storageKeyOf } from './saving/storage-key';
 import { transformErrorResponse } from './transform-error-response';
+import type { TransformParams } from './transformer';
 import {
   type Direction,
   type DirectionType,
@@ -33,6 +41,11 @@ export interface UploadRules {
   readonly type: DirectionType;
   /** Throws 415 for a file this endpoint does not take. */
   accept(declared: DeclaredFile): AcceptedUpload;
+  /**
+   * Turns the raw `options` field into converter parameters, or throws 400. An endpoint without this
+   * method does not take the field at all.
+   */
+  parseOptions?(raw: string | undefined, direction: Direction): TransformParams;
 }
 
 export interface ConvertedFile {
@@ -42,8 +55,15 @@ export interface ConvertedFile {
   fileName: string;
 }
 
+interface ReceivedUpload {
+  direction: Direction;
+  params: TransformParams;
+  inputSize: number;
+  save: boolean;
+}
+
 const TEXT_FIELDS = ['targetFormat', 'save'] as const;
-/** Every text field is a short word. */
+/** Every text field is a short word, or the small `options` object. */
 const MAX_FIELD_BYTES = 1024;
 
 const HISTORY_TYPE: Record<DirectionType, TransformationType> = {
@@ -59,15 +79,26 @@ const badRequest = (message: string) =>
  * have already checked the session, CSRF and `transformations@convert` before a byte was read.
  */
 @Injectable()
-export class TransformationsService {
+export class TransformationsService implements BeforeApplicationShutdown {
   private readonly logger = new Logger(TransformationsService.name);
+  /** Conversions that have started: each still has to write its history row. */
+  private readonly inFlight = new Set<Promise<unknown>>();
 
   constructor(
     private readonly workspaces: TempWorkspaces,
+    private readonly kept: KeptFiles,
     private readonly registry: TransformerRegistry,
     private readonly runner: ConversionRunner,
     private readonly recorder: TransformationRecorder,
   ) {}
+
+  /**
+   * Shutdown, after ConversionRunner has stopped its children (`onModuleDestroy`) and before the
+   * database closes: the stopped attempts are recorded. The web server does not reliably wait for them.
+   */
+  async beforeApplicationShutdown(): Promise<void> {
+    await Promise.allSettled(this.inFlight);
+  }
 
   /**
    * @returns the finished file, only after its history row is committed.
@@ -81,62 +112,89 @@ export class TransformationsService {
   ): Promise<ConvertedFile> {
     const workspace = await this.workspaces.create();
     try {
-      const { direction, inputSize } = await this.receive(
-        rules,
+      const received = await this.receive(rules, userId, request, workspace);
+      const work = this.convertReceived(
+        received,
         userId,
-        request,
         workspace,
-      );
-
-      const id = randomUUID();
-      const startedAt = new Date();
-      const started = performance.now();
-      const result = await this.runner.run(
-        {
-          source: direction.source,
-          target: direction.target,
-          params: {},
-          inputPath: workspace.inputPath,
-          outputPath: workspace.outputPath,
-        },
         clientGone,
       );
-      // Opened before recording: history must not say "success" for a file we cannot read.
-      const stream = result.ok ? await workspace.openOutput() : null;
-
+      this.inFlight.add(work);
       try {
-        await this.record(
-          {
-            id,
-            userId,
-            type: HISTORY_TYPE[direction.type],
-            sourceFormat: direction.source,
-            targetFormat: direction.target,
-            inputSize,
-            startedAt,
-            durationMs: Math.round(performance.now() - started),
-          },
-          result,
-        );
-      } catch (error) {
-        stream?.destroy();
-        throw error;
+        return await work;
+      } finally {
+        this.inFlight.delete(work);
       }
-
-      if (!result.ok || !stream) {
-        throw transformErrorResponse(result.ok ? 'engine_failed' : result.code);
-      }
-      return {
-        stream,
-        size: result.size,
-        contentType: direction.contentType,
-        fileName: `converted.${direction.extension}`,
-      };
     } finally {
-      // Every outcome, success too: `stream` holds the open file, and the system keeps the data until
-      // it is closed, even though the name is already gone. So no cleanup depends on the response.
+      // Every outcome, success too: the result's stream holds the open file, and the system keeps the
+      // data until it is closed, even though the name is already gone. So no cleanup depends on the
+      // response.
       await workspace.dispose();
     }
+  }
+
+  /** Steps 5–9: run, record, hand over the result. */
+  private async convertReceived(
+    { direction, params, inputSize, save }: ReceivedUpload,
+    userId: string,
+    workspace: TempWorkspace,
+    clientGone: AbortSignal,
+  ): Promise<ConvertedFile> {
+    const id = randomUUID();
+    const startedAt = new Date();
+    const started = performance.now();
+    const result = await this.runner.run(
+      {
+        source: direction.source,
+        target: direction.target,
+        params,
+        inputPath: workspace.inputPath,
+        outputPath: workspace.outputPath,
+      },
+      clientGone,
+    );
+    // Opened before recording: history must not say "success" for a file we cannot read.
+    const stream = result.ok ? await workspace.openOutput() : null;
+    const keptAs = result.ok && save ? newFileName(direction.extension) : null;
+
+    try {
+      // Also before recording: history must not promise a copy we do not have. The response does not
+      // wait for storage: SavedResultUploader does the rest.
+      if (keptAs) await this.kept.keep(workspace.outputPath, keptAs);
+      await this.record(
+        {
+          id,
+          userId,
+          type: HISTORY_TYPE[direction.type],
+          sourceFormat: direction.source,
+          targetFormat: direction.target,
+          inputSize,
+          startedAt,
+          durationMs: Math.round(performance.now() - started),
+        },
+        result,
+        keptAs ? storageKeyOf(keptAs) : undefined,
+      );
+    } catch (error) {
+      stream?.destroy();
+      if (keptAs) await this.kept.remove(keptAs);
+      throw error;
+    }
+
+    if (!result.ok || !stream) {
+      throw transformErrorResponse(result.ok ? 'engine_failed' : result.code);
+    }
+    // Gone while we were recording. Sending would fail with a library error and its stack in the log.
+    if (clientGone.aborted) {
+      stream.destroy();
+      throw transformErrorResponse('client_aborted');
+    }
+    return {
+      stream,
+      size: result.size,
+      contentType: direction.contentType,
+      fileName: `converted.${direction.extension}`,
+    };
   }
 
   /**
@@ -148,24 +206,22 @@ export class TransformationsService {
     userId: string,
     request: FastifyRequest,
     workspace: TempWorkspace,
-  ): Promise<{ direction: Direction; inputSize: number }> {
+  ): Promise<ReceivedUpload> {
     try {
       const upload = await readUpload(request, {
         fileField: 'file',
-        textFields: TEXT_FIELDS,
+        textFields: rules.parseOptions
+          ? [...TEXT_FIELDS, 'options' as const]
+          : TEXT_FIELDS,
         maxFieldBytes: MAX_FIELD_BYTES,
         destination: workspace.inputPath,
         accept: (declared) => rules.accept(declared),
       });
-      const { targetFormat, save } = upload.fields;
+      const { targetFormat, save, options } = upload.fields;
 
       if (!targetFormat) throw badRequest('"targetFormat" is required');
       if (save !== undefined && save !== 'true' && save !== 'false') {
         throw badRequest('"save" must be "true" or "false"');
-      }
-      if (save === 'true') {
-        // Said out loud: ignoring it would let the client believe the file was kept.
-        throw badRequest('Saving converted files is not available yet');
       }
 
       const direction = this.registry.find(
@@ -180,7 +236,14 @@ export class TransformationsService {
           'This conversion is not supported',
         );
       }
-      return { direction, inputSize: upload.size };
+      // After the pair is known: which options apply depends on it.
+      const params = rules.parseOptions?.(options, direction) ?? {};
+      return {
+        direction,
+        params,
+        inputSize: upload.size,
+        save: save === 'true',
+      };
     } catch (error) {
       this.logger.warn(
         `transformation.rejected userId=${userId} type=${rules.type} ` +
@@ -194,13 +257,14 @@ export class TransformationsService {
   private async record(
     attempt: Omit<FinishedAttempt, 'outcome'>,
     result: ConversionResult,
+    storageKey: string | undefined,
   ): Promise<void> {
     let recorded: Awaited<ReturnType<TransformationRecorder['record']>>;
     try {
       recorded = await this.recorder.record({
         ...attempt,
         outcome: result.ok
-          ? { status: 'success', outputSize: result.size }
+          ? { status: 'success', outputSize: result.size, storageKey }
           : { status: 'error', errorCode: result.code },
       });
     } catch (error) {
@@ -231,7 +295,7 @@ export class TransformationsService {
       `transformation.finished transformationId=${attempt.id} userId=${attempt.userId} ` +
         `type=${attempt.type} source=${attempt.sourceFormat} target=${attempt.targetFormat} ` +
         `inputSize=${attempt.inputSize} outputSize=${result.ok ? result.size : 'none'}${facts.join('')} ` +
-        `result=${result.ok ? 'success' : 'error'} errorCode=${result.ok ? 'none' : result.code} ` +
+        `result=${result.ok ? 'success' : 'error'} save=${storageKey !== undefined} errorCode=${result.ok ? 'none' : result.code} ` +
         `durationMs=${attempt.durationMs}`,
     );
   }
