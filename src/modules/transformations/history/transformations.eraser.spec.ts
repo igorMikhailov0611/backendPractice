@@ -11,7 +11,7 @@ import { TransformationsEraser } from './transformations.eraser';
 const USER_ID = '6f1c2d3e-0000-4000-8000-000000000042';
 const DONE = { result: 'succeeded', code: 'transformations_deleted' };
 
-const saved = (id: string) => ({ id, storageKey: `key-${id}` });
+const saved = (id: string) => ({ id, storedFileKey: `key-${id}` });
 
 describe('TransformationsEraser', () => {
   let eraser: TransformationsEraser;
@@ -42,7 +42,7 @@ describe('TransformationsEraser', () => {
     eraser = moduleRef.get(TransformationsEraser);
   });
 
-  const rowsWithoutFile = { userId: USER_ID, storageKey: IsNull() };
+  const rowsWithoutFile = { userId: USER_ID, storedFileKey: IsNull() };
 
   it('is registered under a name readiness requires', () => {
     expect(REQUIRED_ERASERS).toContain(eraser.name);

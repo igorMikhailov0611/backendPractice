@@ -18,9 +18,14 @@ import type { ConversionResult } from './engine/conversion-job';
 import { ConversionRunner } from './engine/conversion-runner';
 import {
   type FinishedAttempt,
+  initialStorageStatus,
+  type SaveOutcome,
   TransformationRecorder,
 } from './history/transformation-recorder';
-import { TransformationType } from './history/transformation.entity';
+import {
+  type TransformationStorageStatus,
+  TransformationType,
+} from './history/transformation.entity';
 import { newFileName, storageKeyOf } from './saving/storage-key';
 import { transformErrorResponse } from './transform-error-response';
 import type { TransformParams } from './transformer';
@@ -53,6 +58,12 @@ export interface ConvertedFile {
   size: number;
   contentType: string;
   fileName: string;
+}
+
+/** A new result: also what the client needs to find it in the history (storage doc 1.3.1). */
+export interface ConversionOutput extends ConvertedFile {
+  transformationId: string;
+  saveStatus: TransformationStorageStatus;
 }
 
 interface ReceivedUpload {
@@ -109,7 +120,7 @@ export class TransformationsService implements BeforeApplicationShutdown {
     userId: string,
     request: FastifyRequest,
     clientGone: AbortSignal,
-  ): Promise<ConvertedFile> {
+  ): Promise<ConversionOutput> {
     const workspace = await this.workspaces.create();
     try {
       const received = await this.receive(rules, userId, request, workspace);
@@ -139,7 +150,7 @@ export class TransformationsService implements BeforeApplicationShutdown {
     userId: string,
     workspace: TempWorkspace,
     clientGone: AbortSignal,
-  ): Promise<ConvertedFile> {
+  ): Promise<ConversionOutput> {
     const id = randomUUID();
     const startedAt = new Date();
     const started = performance.now();
@@ -156,11 +167,12 @@ export class TransformationsService implements BeforeApplicationShutdown {
     // Opened before recording: history must not say "success" for a file we cannot read.
     const stream = result.ok ? await workspace.openOutput() : null;
     const keptAs = result.ok && save ? newFileName(direction.extension) : null;
+    let saved: SaveOutcome | undefined;
 
     try {
       // Also before recording: history must not promise a copy we do not have. The response does not
       // wait for storage: SavedResultUploader does the rest.
-      if (keptAs) await this.kept.keep(workspace.outputPath, keptAs);
+      if (keptAs) saved = await this.keep(workspace, keptAs);
       await this.record(
         {
           id,
@@ -173,7 +185,7 @@ export class TransformationsService implements BeforeApplicationShutdown {
           durationMs: Math.round(performance.now() - started),
         },
         result,
-        keptAs ? storageKeyOf(keptAs) : undefined,
+        saved,
       );
     } catch (error) {
       stream?.destroy();
@@ -194,7 +206,25 @@ export class TransformationsService implements BeforeApplicationShutdown {
       size: result.size,
       contentType: direction.contentType,
       fileName: `converted.${direction.extension}`,
+      transformationId: id,
+      saveStatus: initialStorageStatus(saved),
     };
+  }
+
+  /**
+   * Failing to keep a copy is not a failed conversion (storage doc 1.3.1): the client still gets the file,
+   * and the history says `error`. The result's stream is already open, so it does not need the copy.
+   */
+  private async keep(
+    workspace: TempWorkspace,
+    name: string,
+  ): Promise<SaveOutcome> {
+    try {
+      await this.kept.keep(workspace.outputPath, name);
+      return { storedFileKey: storageKeyOf(name) };
+    } catch {
+      return { storageErrorCode: 'copy_failed' }; // KeptFiles has logged the reason
+    }
   }
 
   /**
@@ -257,14 +287,14 @@ export class TransformationsService implements BeforeApplicationShutdown {
   private async record(
     attempt: Omit<FinishedAttempt, 'outcome'>,
     result: ConversionResult,
-    storageKey: string | undefined,
+    save: SaveOutcome | undefined,
   ): Promise<void> {
     let recorded: Awaited<ReturnType<TransformationRecorder['record']>>;
     try {
       recorded = await this.recorder.record({
         ...attempt,
         outcome: result.ok
-          ? { status: 'success', outputSize: result.size, storageKey }
+          ? { status: 'success', outputSize: result.size, save }
           : { status: 'error', errorCode: result.code },
       });
     } catch (error) {
@@ -295,7 +325,7 @@ export class TransformationsService implements BeforeApplicationShutdown {
       `transformation.finished transformationId=${attempt.id} userId=${attempt.userId} ` +
         `type=${attempt.type} source=${attempt.sourceFormat} target=${attempt.targetFormat} ` +
         `inputSize=${attempt.inputSize} outputSize=${result.ok ? result.size : 'none'}${facts.join('')} ` +
-        `result=${result.ok ? 'success' : 'error'} save=${storageKey !== undefined} errorCode=${result.ok ? 'none' : result.code} ` +
+        `result=${result.ok ? 'success' : 'error'} save=${initialStorageStatus(save)} errorCode=${result.ok ? 'none' : result.code} ` +
         `durationMs=${attempt.durationMs}`,
     );
   }

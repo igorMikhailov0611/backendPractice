@@ -52,6 +52,8 @@ describe('LoginService', () => {
     id: 'u1',
     email: dto.email,
     passwordHash: '$argon2id$real',
+    displayName: null,
+    photoKey: null,
     status,
     createdAt: new Date(),
     updatedAt: new Date(),

@@ -85,8 +85,10 @@ describe('transformations history (e2e, step A3)', () => {
           errorCode: null,
           createdAt: new Date('2026-12-28T10:00:00.000Z'),
           completedAt: new Date('2026-12-28T10:00:00.250Z'),
-          storageKey: null,
-          storageStatus: null,
+          storedFileKey: null,
+          storageStatus: 'not_requested',
+          storedFileUntil: null,
+          storageErrorCode: null,
         },
       ]);
     });
@@ -147,6 +149,18 @@ describe('transformations history (e2e, step A3)', () => {
   });
 
   describe('table constraints refuse contradictory rows', () => {
+    const UNTIL = '2027-03-28T10:00:00Z';
+    const PENDING = { storage_status: 'pending', stored_file_key: 'k' };
+    const AVAILABLE = {
+      storage_status: 'available',
+      stored_file_key: 'k',
+      stored_file_until: UNTIL,
+    };
+    const ERROR = {
+      storage_status: 'error',
+      stored_file_key: 'k',
+      storage_error_code: 'storage_unavailable',
+    };
     const valid = {
       status: 'success',
       input_size: 1,
@@ -154,16 +168,18 @@ describe('transformations history (e2e, step A3)', () => {
       duration_ms: 1,
       error_code: null as string | null,
       completed_at: '2026-12-28T10:00:01Z',
-      storage_key: null as string | null,
-      storage_status: null as string | null,
+      stored_file_key: null as string | null,
+      storage_status: 'not_requested',
+      stored_file_until: null as string | null,
+      storage_error_code: null as string | null,
     };
     const insert = (over: Partial<typeof valid>) => {
       const row = { ...valid, ...over };
       return db.query(
         `INSERT INTO transformations (id, user_id, type, source_format, target_format, status,
            input_size, output_size, duration_ms, error_code, created_at, completed_at,
-           storage_key, storage_status)
-         VALUES ($1, $2, 'file', 'csv', 'json', $3, $4, $5, $6, $7, '2026-12-28T10:00:00Z', $8, $9, $10)`,
+           stored_file_key, storage_status, stored_file_until, storage_error_code)
+         VALUES ($1, $2, 'file', 'csv', 'json', $3, $4, $5, $6, $7, '2026-12-28T10:00:00Z', $8, $9, $10, $11, $12)`,
         [
           randomUUID(),
           userId,
@@ -173,8 +189,10 @@ describe('transformations history (e2e, step A3)', () => {
           row.duration_ms,
           row.error_code,
           row.completed_at,
-          row.storage_key,
+          row.stored_file_key,
           row.storage_status,
+          row.stored_file_until,
+          row.storage_error_code,
         ],
       );
     };
@@ -212,14 +230,41 @@ describe('transformations history (e2e, step A3)', () => {
         { completed_at: '2026-12-28T09:59:59Z' },
         'completed',
       ],
-      ['a key without a status', { storage_key: 'k' }, 'storage_key'],
-      ['pending without a key', { storage_status: 'pending' }, 'storage_key'],
-      ['stored without a key', { storage_status: 'stored' }, 'storage_key'],
-      ['failed without a key', { storage_status: 'failed' }, 'storage_key'],
+      ['not_requested with a key', { stored_file_key: 'k' }, 'storage_fields'],
       [
-        'expired with a key',
-        { storage_key: 'k', storage_status: 'expired' },
-        'storage_key',
+        'pending without a key',
+        { storage_status: 'pending' },
+        'storage_fields',
+      ],
+      [
+        'pending with an expiry',
+        { ...PENDING, stored_file_until: UNTIL },
+        'storage_fields',
+      ],
+      [
+        'available without a key',
+        { ...AVAILABLE, stored_file_key: null },
+        'storage_fields',
+      ],
+      [
+        'available without an expiry',
+        { ...AVAILABLE, stored_file_until: null },
+        'storage_fields',
+      ],
+      [
+        'available with an error code',
+        { ...AVAILABLE, storage_error_code: 'copy_lost' },
+        'storage_fields',
+      ],
+      [
+        'a storage error without a code',
+        { ...ERROR, storage_error_code: null },
+        'storage_fields',
+      ],
+      [
+        'a storage message as the code',
+        { ...ERROR, storage_error_code: 'Access Denied: bucket x' },
+        'storage_error_code',
       ],
       [
         'a saved result of a failed conversion',
@@ -227,8 +272,7 @@ describe('transformations history (e2e, step A3)', () => {
           status: 'error',
           output_size: null,
           error_code: 'timeout',
-          storage_key: 'k',
-          storage_status: 'pending',
+          ...PENDING,
         },
         'storage_success',
       ],
@@ -238,24 +282,20 @@ describe('transformations history (e2e, step A3)', () => {
       });
     });
 
-    it.each(['pending', 'stored', 'failed'])(
-      '%s with a key is accepted',
-      async (storage_status) => {
-        await insert({ storage_key: 'k', storage_status });
-        expect(await rows()).toHaveLength(1);
-      },
-    );
-
-    it('expired without a key is accepted', async () => {
-      await insert({ storage_status: 'expired' });
+    it.each([
+      ['pending', PENDING],
+      ['available', AVAILABLE],
+      ['error with a key', ERROR],
+      ['error without one', { ...ERROR, stored_file_key: null }],
+    ])('%s is accepted', async (_name, over) => {
+      await insert(over);
       expect(await rows()).toHaveLength(1);
     });
 
     it('two rows cannot share a key', async () => {
-      const saved = { storage_key: 'k', storage_status: 'stored' };
-      await insert(saved);
-      await expect(insert(saved)).rejects.toMatchObject({
-        driverError: { constraint: 'UQ_transformations_storage_key' },
+      await insert(PENDING);
+      await expect(insert(PENDING)).rejects.toMatchObject({
+        driverError: { constraint: 'UQ_transformations_stored_file_key' },
       });
     });
   });

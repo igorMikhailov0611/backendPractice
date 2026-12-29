@@ -5,16 +5,20 @@ import { Transactional } from 'typeorm-transactional';
 
 import { isQueryCanceled } from '@/core/database/postgres-errors';
 import { ApiException } from '@/core/http/api-exception';
-import type {
-  ListPosition,
-  VerifiedCursor,
-} from '@/core/pagination/signed-list-cursor';
 
 import type { HistoryItemDto, HistoryPageDto } from '../dto/history-page.dto';
+import { hasStoredFile } from './has-stored-file';
 import {
-  type HistoryQuery,
-  TransformationHistoryCursor,
+  auditAccess,
+  auditResult,
+  elapsedMs,
+  type HistoryAccess,
+} from './history-access';
+import {
+  decodeHistoryCursor,
+  encodeHistoryCursor,
 } from './transformation-history-cursor';
+import type { HistoryQuery } from './transformation-history-query';
 import {
   buildHistoryQuery,
   type HistoryRow,
@@ -29,69 +33,67 @@ export class TransformationHistoryService {
   constructor(
     @InjectRepository(Transformation)
     private readonly transformations: Repository<Transformation>,
-    private readonly cursor: TransformationHistoryCursor,
   ) {}
 
+  /** One audit line per call, whatever the outcome. */
   async list(
-    actorUserId: string,
-    userId: string,
-    limit: number,
+    access: HistoryAccess,
+    query: HistoryQuery,
     rawCursor?: string,
   ): Promise<HistoryPageDto> {
     const started = performance.now();
-    const query: HistoryQuery = {
-      userId,
-      limit,
-      sort: 'createdAt',
-      order: 'desc',
-    };
-
-    // Before any database work: a bad cursor should cost nothing.
-    const verified = this.verify(actorUserId, query, rawCursor);
-    const walk = verified?.walk ?? this.cursor.startWalk(snapshotNow());
-    const rows = await this.fetch(query, walk.snapshotAt, verified?.position);
-
-    const page = rows.slice(0, limit);
-    const last = page.at(-1);
-    const nextCursor =
-      rows.length > limit && last
-        ? this.cursor.sign(query, walk, {
-            lastSortValue: last.cursor_created_at,
-            lastTieBreaker: last.id,
-          })
-        : null;
-
-    this.logger.log(
-      `transformations.history actorUserId=${actorUserId} scope=${actorUserId === userId ? 'own' : 'any'} ` +
-        `limit=${limit} count=${page.length} hasNext=${nextCursor !== null} ` +
-        `durationMs=${Math.round(performance.now() - started)}`,
-    );
-    return { items: page.map(toItem), nextCursor };
-  }
-
-  private verify(
-    actorUserId: string,
-    query: HistoryQuery,
-    rawCursor: string | undefined,
-  ): VerifiedCursor | undefined {
-    if (rawCursor === undefined) return undefined;
-    try {
-      return this.cursor.verify(rawCursor, query);
-    } catch (error) {
-      this.logger.warn(
-        `transformations.history_invalid_cursor actorUserId=${actorUserId}`,
+    const { limit, ...filters } = query;
+    const used = Object.entries(filters)
+      .filter(([, value]) => value !== null)
+      .map(([name]) => name);
+    // The names of the filters, not their values, and never the cursor (history doc 1.5).
+    const audit = (count: number | 'none', result: string) =>
+      this.logger.log(
+        `transformations.history ${auditAccess(access)} filters=${used.join(',') || 'none'} ` +
+          `limit=${limit} count=${count} result=${result} durationMs=${elapsedMs(started)}`,
       );
+
+    try {
+      const page = await this.read(access.ownerUserId, query, rawCursor);
+      audit(page.items.length, 'success');
+      return page;
+    } catch (error) {
+      audit('none', auditResult(error));
       throw error;
     }
   }
 
-  private async fetch(
+  private async read(
+    userId: string,
     query: HistoryQuery,
-    snapshotAt: string,
-    position: ListPosition | undefined,
+    rawCursor: string | undefined,
+  ): Promise<HistoryPageDto> {
+    // Before any database work: a bad cursor should cost nothing.
+    const position =
+      rawCursor === undefined
+        ? undefined
+        : decodeHistoryCursor(rawCursor, query);
+    const rows = await this.fetch(userId, query, position);
+
+    const page = rows.slice(0, query.limit);
+    const last = page.at(-1);
+    return {
+      items: page.map(toItem),
+      nextCursor:
+        rows.length > query.limit && last
+          ? encodeHistoryCursor(
+              { createdAt: last.cursor_created_at, id: last.id },
+              query,
+            )
+          : null,
+    };
+  }
+
+  private async fetch(
+    ...args: Parameters<typeof buildHistoryQuery>
   ): Promise<HistoryRow[]> {
     try {
-      return await this.select(query, snapshotAt, position);
+      return await this.select(...args);
     } catch (error) {
       if (!isQueryCanceled(error)) throw error;
       this.logger.warn('transformations.history_timeout');
@@ -105,23 +107,14 @@ export class TransformationHistoryService {
 
   @Transactional()
   private async select(
-    query: HistoryQuery,
-    snapshotAt: string,
-    position: ListPosition | undefined,
+    ...args: Parameters<typeof buildHistoryQuery>
   ): Promise<HistoryRow[]> {
     // LOCAL: ends with this transaction, so the pooled connection does not keep the limit.
     await this.transformations.query(`SET LOCAL statement_timeout = '2s'`);
-    const { sql, params } = buildHistoryQuery(query, snapshotAt, position);
+    const { sql, params } = buildHistoryQuery(...args);
     return this.transformations.query<HistoryRow[]>(sql, params);
   }
 }
-
-/**
- * The APP clock, unlike the user list: `created_at` here is set by the app too, and two times are only
- * comparable when they come from the same clock. If the database's were a second behind, the newest
- * conversion would be missing for that second. The cursor format has six fraction digits.
- */
-const snapshotNow = (): string => new Date().toISOString().replace('Z', '000Z');
 
 /** Field by field, so a column added later is not published by accident. */
 const toItem = (row: HistoryRow): HistoryItemDto => ({
@@ -135,6 +128,7 @@ const toItem = (row: HistoryRow): HistoryItemDto => ({
   durationMs: row.duration_ms,
   errorCode: row.error_code,
   storageStatus: row.storage_status,
+  hasStoredFile: hasStoredFile(row.storage_status, row.stored_file_until),
+  fileExpiresAt: row.stored_file_until?.toISOString() ?? null,
   createdAt: row.created_at.toISOString(),
-  completedAt: row.completed_at.toISOString(),
 });

@@ -23,18 +23,25 @@ export enum TransformationStatus {
 }
 
 /**
- * The saved copy of a result (`save=true`, plan D2–D5). NULL = the client did not ask for one. Separate
- * from TransformationStatus: a conversion stays `success` even when saving its result fails.
+ * The saved copy of a result (`save=true`, storage doc "Model"). Separate from TransformationStatus: a
+ * conversion stays `success` even when saving its result fails.
  */
 export enum TransformationStorageStatus {
+  /** `save` was not requested, or the saved file has expired and is deleted. */
+  NotRequested = 'not_requested',
   /** Has a key; the upload has not finished. */
   Pending = 'pending',
-  Stored = 'stored',
-  /** Given up. Keeps its key: an upload that timed out may still have arrived. */
-  Failed = 'failed',
-  /** Deleted by the retention job (also what was left of a `failed` one). The only state without a key. */
-  Expired = 'expired',
+  /** Can be downloaded until `storedFileUntil`. */
+  Available = 'available',
+  /** Given up, see `storageErrorCode`. Keeps its key: an upload that timed out may still have arrived. */
+  Error = 'error',
 }
+
+/** Why saving failed. Internal: a client only sees `error`. */
+export type StorageErrorCode =
+  | 'copy_failed'
+  | 'copy_lost'
+  | 'storage_unavailable';
 
 /**
  * One finished conversion attempt (common doc "Model", table `transformations`). Metadata only: never
@@ -46,15 +53,15 @@ export enum TransformationStorageStatus {
 @Entity({ name: 'transformations' })
 // Common doc 1.6. Column order matters: one user's rows, already sorted for keyset pagination.
 @Index('IDX_transformations_user_created', ['userId', 'createdAt', 'id'])
-// The uploader asks for old `pending` rows every 15 s. Partial: it holds only the few rows still waiting,
-// however long the history gets.
-@Index('IDX_transformations_storage_pending', ['completedAt'], {
-  where: `"storage_status" = 'pending'`,
-})
-// The daily retention job: "the oldest saved files". Partial: most conversions are never saved.
-@Index('IDX_transformations_storage_retention', ['completedAt'], {
-  where: `"storage_key" IS NOT NULL`,
-})
+// Storage doc 1.6. Two jobs use it: the uploader (all `pending` rows) and the retention (`available` ones,
+// the first to expire first).
+@Index('IDX_transformations_storage_status_until', [
+  'storageStatus',
+  'storedFileUntil',
+])
+// The oldest rows of ALL users, for the history retention. The first index cannot give that: it is sorted
+// by user.
+@Index('IDX_transformations_created', ['createdAt'])
 @Check(
   'CHK_transformations_outcome',
   `("status" = 'success' AND "output_size" IS NOT NULL AND "error_code" IS NULL) OR ("status" = 'error' AND "output_size" IS NULL AND "error_code" IS NOT NULL)`,
@@ -67,15 +74,20 @@ export enum TransformationStorageStatus {
   'CHK_transformations_sizes',
   `"input_size" >= 0 AND ("output_size" IS NULL OR "output_size" >= 0) AND "duration_ms" >= 0`,
 )
-// Has a key ⇔ there may be a file. So `storage_key IS NOT NULL` finds every file that must be deleted.
-// Written so that it is never NULL: a CHECK lets NULL pass.
+// Which storage columns each state has. `error` may lack a key (the copy could not even be kept), so
+// `stored_file_key IS NOT NULL` still finds every file that must be deleted. `ELSE false`: a new state must
+// be described here first (without it the result would be NULL, and a CHECK lets NULL pass).
 @Check(
-  'CHK_transformations_storage_key',
-  `("storage_key" IS NOT NULL) = ("storage_status" IS NOT NULL AND "storage_status" <> 'expired')`,
+  'CHK_transformations_storage_fields',
+  `CASE "storage_status" WHEN 'not_requested' THEN "stored_file_key" IS NULL AND "stored_file_until" IS NULL AND "storage_error_code" IS NULL WHEN 'pending' THEN "stored_file_key" IS NOT NULL AND "stored_file_until" IS NULL AND "storage_error_code" IS NULL WHEN 'available' THEN "stored_file_key" IS NOT NULL AND "stored_file_until" IS NOT NULL AND "storage_error_code" IS NULL WHEN 'error' THEN "stored_file_until" IS NULL AND "storage_error_code" IS NOT NULL ELSE false END`,
+)
+@Check(
+  'CHK_transformations_storage_error_code',
+  `"storage_error_code" IS NULL OR "storage_error_code" ~ '^[a-z][a-z0-9_]{0,63}$'`,
 )
 @Check(
   'CHK_transformations_storage_success',
-  `"storage_status" IS NULL OR "status" = 'success'`,
+  `"storage_status" = 'not_requested' OR "status" = 'success'`,
 )
 @Check('CHK_transformations_completed', `"completed_at" >= "created_at"`)
 export class Transformation {
@@ -148,20 +160,32 @@ export class Transformation {
    * can never take another row's.
    */
   @Column({
-    name: 'storage_key',
+    name: 'stored_file_key',
     type: 'varchar',
     length: 512,
     nullable: true,
   })
-  @Index('UQ_transformations_storage_key', { unique: true })
-  storageKey: string | null;
+  @Index('UQ_transformations_stored_file_key', { unique: true })
+  storedFileKey: string | null;
 
   @Column({
     name: 'storage_status',
     type: 'enum',
     enum: TransformationStorageStatus,
     enumName: 'transformation_storage_status',
+    default: TransformationStorageStatus.NotRequested,
+  })
+  storageStatus: TransformationStorageStatus;
+
+  /** From this moment the file is gone for clients, even if the retention job has not deleted it yet. */
+  @Column({ name: 'stored_file_until', type: 'timestamptz', nullable: true })
+  storedFileUntil: Date | null;
+
+  @Column({
+    name: 'storage_error_code',
+    type: 'varchar',
+    length: 64,
     nullable: true,
   })
-  storageStatus: TransformationStorageStatus | null;
+  storageErrorCode: StorageErrorCode | null;
 }

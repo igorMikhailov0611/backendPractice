@@ -296,38 +296,118 @@ describe('OpenAPI document matches route protection (e2e, Step 14)', () => {
     });
   });
 
-  describe('conversion history (transformations plan D1)', () => {
-    const op = () =>
-      documented().get('TransformationHistoryController_getPage')!;
+  it('image conversion documents every status, and exactly PNG and JPEG results', () => {
+    const { responses } = documented().get('ConvertImagesController_convert')!;
 
-    it('documents every status it can answer', () => {
-      expect(Object.keys(op().responses).sort()).toEqual(
-        ['200', '400', '401', '403', '404', '503'].sort(),
-      );
-    });
+    expect(Object.keys(responses).sort()).toEqual(
+      ['200', '400', '401', '403', '413', '415', '503', '504'].sort(),
+    );
+    const ok = responses['200'] as { content: object };
+    expect(Object.keys(ok.content)).toEqual(['image/png', 'image/jpeg']);
+  });
 
-    it('takes cursor, limit and userId, all optional', () => {
-      const params = (op().parameters ?? []) as Array<{
-        name: string;
-        in: string;
-        required?: boolean;
-      }>;
+  it.each(['ConvertController_convert', 'ConvertImagesController_convert'])(
+    '%s documents the two save headers (storage doc 1.3.1)',
+    (id) => {
+      const ok = documented().get(id)!.responses['200'] as {
+        headers: Record<string, unknown>;
+      };
 
-      expect(params.map((p) => p.name).sort()).toEqual([
-        'cursor',
-        'limit',
-        'userId',
-      ]);
-      expect(params.every((p) => p.in === 'query' && !p.required)).toBe(true);
+      expect(ok.headers).toEqual({
+        'X-Transformation-Id': expect.objectContaining({
+          schema: { type: 'string', format: 'uuid' },
+        }) as unknown,
+        'X-Save-Status': expect.objectContaining({
+          schema: {
+            type: 'string',
+            enum: ['not_requested', 'pending', 'error'],
+          },
+        }) as unknown,
+      });
+    },
+  );
+
+  it('a history item has exactly the 13 fields of the history doc 1.3.4, all required', () => {
+    const { properties, required } = document.components!.schemas!
+      .HistoryItemDto as {
+      properties: Record<string, { nullable?: boolean; enum?: string[] }>;
+      required: string[];
+    };
+    // An exact list: a storage key, an owner or an internal error code must not slip in.
+    const fields = [
+      'createdAt',
+      'durationMs',
+      'errorCode',
+      'fileExpiresAt',
+      'hasStoredFile',
+      'id',
+      'inputSize',
+      'outputSize',
+      'sourceFormat',
+      'status',
+      'storageStatus',
+      'targetFormat',
+      'type',
+    ];
+
+    expect(Object.keys(properties).sort()).toEqual(fields);
+    expect([...required].sort()).toEqual(fields);
+    expect(fields.filter((name) => properties[name].nullable)).toEqual([
+      'errorCode',
+      'fileExpiresAt',
+      'outputSize',
+    ]);
+    expect(document.components!.schemas!.HistoryPageDto).toMatchObject({
+      required: ['items', 'nextCursor'],
+      properties: { nextCursor: { nullable: true } },
     });
   });
 
-  it('the download of a saved result documents every status it can answer (plan D4)', () => {
-    const op = documented().get('TransformationHistoryController_download')!;
+  describe.each([
+    ['TransformationHistoryController', [], []],
+    ['AdminTransformationHistoryController', ['userId'], ['404']],
+  ])('%s (transformation history update plan)', (name, path, notFound) => {
+    const op = (handler: string) => documented().get(`${name}_${handler}`)!;
+    const paramsOf = (handler: string, place: string) =>
+      (
+        (op(handler).parameters ?? []) as Array<{
+          name: string;
+          in: string;
+          required?: boolean;
+        }>
+      ).filter((p) => p.in === place);
 
-    expect(Object.keys(op.responses).sort()).toEqual(
-      ['200', '400', '401', '403', '404', '409', '410', '503'].sort(),
-    );
+    it('documents every status it can answer', () => {
+      expect(Object.keys(op('getPage').responses).sort()).toEqual(
+        ['200', '400', '401', '403', '429', '503', ...notFound].sort(),
+      );
+      expect(Object.keys(op('download').responses).sort()).toEqual(
+        ['200', '400', '401', '403', '404', '409', '503'].sort(),
+      );
+    });
+
+    it('takes the cursor, limit and the filters, all optional; the user only in the admin path', () => {
+      const query = paramsOf('getPage', 'query');
+
+      expect(query.map((p) => p.name).sort()).toEqual([
+        'createdAtFrom',
+        'createdAtTo',
+        'cursor',
+        'limit',
+        'sourceFormat',
+        'status',
+        'targetFormat',
+        'type',
+      ]);
+      expect(query.every((p) => !p.required)).toBe(true);
+      expect(paramsOf('getPage', 'path').map((p) => p.name)).toEqual(path);
+      expect(paramsOf('download', 'query')).toEqual([]);
+      expect(
+        paramsOf('download', 'path')
+          .map((p) => p.name)
+          .sort(),
+      ).toEqual(['itemId', ...path].sort());
+    });
   });
 
   it('the refresh route documents its own cookie, not the access one', () => {

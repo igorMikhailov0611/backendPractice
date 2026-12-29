@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import { UserStatus } from '@/modules/users/entities/user.entity';
 
 import {
+  type StorageErrorCode,
   Transformation,
   TransformationStatus,
   TransformationStorageStatus,
@@ -12,12 +13,33 @@ import {
 } from './transformation.entity';
 
 /**
- * `storageKey` = the client asked to save the result: the row starts as `pending`.
+ * What became of `save=true`: a copy waits for its upload (the row starts as `pending`), or it could not
+ * even be kept (`error`, storage doc 1.3.1).
+ */
+export type SaveOutcome =
+  | { storedFileKey: string }
+  | { storageErrorCode: StorageErrorCode };
+
+/** The storage columns of a new row, all of them: CHK_transformations_storage_fields looks at each. */
+const storageColumns = (save: SaveOutcome | undefined) => {
+  if (!save) return { storageStatus: TransformationStorageStatus.NotRequested };
+  return 'storedFileKey' in save
+    ? { ...save, storageStatus: TransformationStorageStatus.Pending }
+    : { ...save, storageStatus: TransformationStorageStatus.Error };
+};
+
+/** The state a finished conversion starts with; also the `X-Save-Status` header. */
+export const initialStorageStatus = (
+  save: SaveOutcome | undefined,
+): TransformationStorageStatus => storageColumns(save).storageStatus;
+
+/**
+ * `save` is absent when the client did not ask for it.
  * A union, so "success with an error code" does not compile, nor does saving a failed conversion.
  * The table's CHECKs say the same in SQL.
  */
 export type AttemptOutcome =
-  | { status: 'success'; outputSize: number; storageKey?: string }
+  | { status: 'success'; outputSize: number; save?: SaveOutcome }
   | { status: 'error'; errorCode: string };
 
 export interface FinishedAttempt {
@@ -62,8 +84,6 @@ export class TransformationRecorder {
       }
 
       const { outcome } = attempt;
-      const storageKey =
-        (outcome.status === 'success' && outcome.storageKey) || null;
       await manager.insert(Transformation, {
         id: attempt.id,
         userId: attempt.userId,
@@ -77,8 +97,9 @@ export class TransformationRecorder {
             : TransformationStatus.Error,
         outputSize: outcome.status === 'success' ? outcome.outputSize : null,
         errorCode: outcome.status === 'error' ? outcome.errorCode : null,
-        storageKey,
-        storageStatus: storageKey ? TransformationStorageStatus.Pending : null,
+        ...storageColumns(
+          outcome.status === 'success' ? outcome.save : undefined,
+        ),
         durationMs: attempt.durationMs,
         createdAt: attempt.startedAt,
         // Derived, not a second clock reading: the three columns can never disagree.

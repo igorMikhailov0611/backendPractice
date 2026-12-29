@@ -32,8 +32,9 @@ export interface OwnershipCheck {
  * caller may touch THIS target. Own resource → yes. Someone else's → only with `<permission>@<anyAction>`.
  *
  * Called by handlers, BEFORE the target lookup: a caller without `*_any` gets the same 403 for an id
- * that exists and one that doesn't (no enumeration). Lives in RBAC so every feature (users, later
- * transformations history/download) uses the same rule and the same audit line.
+ * that exists and one that doesn't (no enumeration). Lives in RBAC so every feature uses the same rule
+ * and the same audit line. Not needed where admins have their own route with the `*_any` pair declared on
+ * it (transformations history): PermissionGuard is enough there.
  */
 @Injectable()
 export class OwnershipService {

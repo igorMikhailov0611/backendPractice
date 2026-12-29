@@ -309,7 +309,9 @@ describe('POST /api/convert (e2e, step B1)', () => {
 
       const all = lines.join('\n');
       expect(all).toMatch(/transformation\.finished .*result=success/);
-      expect(all).toMatch(/result=error save=false errorCode=invalid_syntax/);
+      expect(all).toMatch(
+        /result=error save=not_requested errorCode=invalid_syntax/,
+      );
       expect(all).not.toContain('secret');
       expect(all).not.toContain(TEMP_DIR);
     });

@@ -14,6 +14,8 @@ import {
 import { AppModule } from '@/core/app/app.module';
 import { ConfigService } from '@/core/config/config.service';
 import { Config } from '@/core/config/config.types';
+import { parseTrustedOrigins } from '@/core/config/config.validation';
+import { corsOptions } from '@/core/http/cors';
 import {
   FASTIFY_MAX_PARAM_LENGTH,
   FASTIFY_REQUEST_TIMEOUT_MS,
@@ -47,6 +49,12 @@ export async function createE2eApp(
   );
   // Same as main.ts: the request id every log line carries.
   registerRequestContext(app.getHttpAdapter().getInstance());
+  // Same as main.ts: the real CORS settings.
+  app.enableCors(
+    corsOptions(
+      parseTrustedOrigins(app.get(ConfigService).get('TRUSTED_ORIGINS')),
+    ),
+  );
   // Same as main.ts: without it, reply.setCookie doesn't exist and request.cookies is undefined.
   // Same as main.ts: multipart parsing for the photo upload (strict global limits, see the helper).
   await registerMultipart(app);

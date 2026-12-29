@@ -158,7 +158,7 @@ export interface Config {
   /** `kid` used to sign NEW cursors; must be one of the kids in USER_LIST_CURSOR_HMAC_KEYS */
   USER_LIST_CURSOR_ACTIVE_KEY_ID: string;
   /**
-   * Cursor key ring (also for GET /api/transformations/history, under its own domain) `kid:base64,kid:base64`: each key >= 32 decoded bytes, unique kids, distinct from
+   * Cursor key ring `kid:base64,kid:base64`: each key >= 32 decoded bytes, unique kids, distinct from
    * every other crypto key. Keep a rotated-out key >= 15 min 30 s (cursor TTL + clock skew).
    */
   USER_LIST_CURSOR_HMAC_KEYS: string;
@@ -188,6 +188,12 @@ export interface Config {
   TRANSFORM_QUEUE_LIMIT?: number;
   /** Private directory for uploads and results while a request runs. Never served over HTTP */
   TRANSFORM_TEMP_DIR?: string;
+  /** Days a saved result (`save=true`) can be downloaded. Default 90 (transformations_storage_requirements.md §1.1) */
+  TRANSFORM_RESULT_RETENTION_DAYS?: number;
+  /** Days a history row is kept. Default 90 (transformations_history_requirements.md §1.1). Its saved file never outlives it */
+  TRANSFORM_HISTORY_RETENTION_DAYS?: number;
+  /** Max history reads (own + admin together) per minute per AUTHENTICATED USER */
+  TRANSFORM_HISTORY_RATE_LIMIT?: number;
 
   /**
    * RBAC (rbac_requirements.md §1.1): the existing user who gets `admin` from the initial load.

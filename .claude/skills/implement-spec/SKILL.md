@@ -17,7 +17,7 @@ argument-hint: "<feature or spec section, e.g. 'POST /auth/register'>"
    Include a short explanation of the backend concepts involved. Wait for confirmation if the plan adds
    dependencies or changes the schema.
 4. **Implement step by step.** One logical unit per step (entity + migration, then DTOs, then service, then
-   controller/guard). After each step: `npm run build`, run the related tests, and tell the user how to try it
+   controller/guard). After each step: `npm run build`, `npm run typecheck`, run the related tests, and tell the user how to try it
    (curl command against `http://localhost:$PORT`, SQL to inspect the table, etc.).
 5. **Tests.** Add unit tests for service logic, covering the spec's error cases and status codes, not just the
    happy path.

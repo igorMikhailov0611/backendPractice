@@ -1082,8 +1082,10 @@ describe('User deletion (e2e, plan Steps B3–B9)', () => {
         expect(written.status).toBe('written');
         await db.query(
           `INSERT INTO transformations (id, user_id, type, source_format, target_format, status,
-             input_size, output_size, duration_ms, created_at, completed_at, storage_key, storage_status)
-           VALUES ($1, $2, 'file', 'csv', 'json', 'success', 1, 6, 1, now(), now(), $3, 'stored')`,
+             input_size, output_size, duration_ms, created_at, completed_at, stored_file_key, storage_status,
+             stored_file_until)
+           VALUES ($1, $2, 'file', 'csv', 'json', 'success', 1, 6, 1, now(), now(), $3, 'available',
+             now() + interval '1 day')`,
           [id, userId, key],
         );
         return key;

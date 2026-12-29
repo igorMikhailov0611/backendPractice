@@ -28,6 +28,7 @@ type LimitKey = Extract<
   | 'EMAIL_CHANGE_RATE_LIMIT'
   | 'DELETION_CHALLENGE_RATE_LIMIT'
   | 'USER_LIST_RATE_LIMIT_USER'
+  | 'TRANSFORM_HISTORY_RATE_LIMIT'
 >;
 
 /**
@@ -79,6 +80,16 @@ export const USER_LIST_BUCKET: UserThrottleBucket = {
   name: 'user_list',
   ttlMs: MINUTE,
   limit: 'USER_LIST_RATE_LIMIT_USER',
+};
+
+/**
+ * History doc 1.6: 60 reads of the transformation history per caller per minute. The own and the admin
+ * route share it, so an admin cannot double the budget by switching between them.
+ */
+export const TRANSFORMATION_HISTORY_BUCKET: UserThrottleBucket = {
+  name: 'transformation_history',
+  ttlMs: MINUTE,
+  limit: 'TRANSFORM_HISTORY_RATE_LIMIT',
 };
 
 export const USER_THROTTLE_KEY = 'throttle:user';

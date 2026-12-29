@@ -32,7 +32,11 @@ import { RequirePermission } from '@/modules/rbac/decorators/require-permission.
 
 import { FormatTargetsDto } from '../dto/format-targets.dto';
 import { TRANSFORMATIONS_PERMISSION } from '../permissions/transformation-permissions';
-import { clientGoneSignal, sendConvertedFile } from '../send-converted-file';
+import {
+  clientGoneSignal,
+  CONVERSION_HEADERS,
+  sendConversion,
+} from '../send-converted-file';
 import { TransformationsService } from '../transformations.service';
 import { TransformerRegistry } from '../transformer-registry';
 import { ImageUploadRules } from './image-upload.rules';
@@ -101,12 +105,14 @@ export class ConvertImagesController {
           type: 'string',
           enum: ['true', 'false'],
           description:
-            'Keep a copy of the result for 90 days. It is stored after the response: see `storageStatus` in the history. Default: false',
+            'Keep a copy of the result for a limited time (90 days unless configured otherwise). It is ' +
+            'stored after the response: see `storageStatus` and `fileExpiresAt` in the history. Default: false',
         },
       },
     },
   })
   @ApiOkResponse({
+    headers: CONVERSION_HEADERS,
     description:
       'The converted image as `converted.<ext>`, with the EXIF orientation applied and all metadata ' +
       'removed. Text in an SVG is drawn with the fonts of the server',
@@ -149,6 +155,6 @@ export class ConvertImagesController {
       request,
       clientGoneSignal(reply),
     );
-    return sendConvertedFile(file, reply);
+    return sendConversion(file, reply);
   }
 }

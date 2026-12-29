@@ -5,13 +5,14 @@ import { StorageAdapter } from '@/core/storage/storage.adapter';
 
 import { User } from '../entities/user.entity';
 import { ProfilePhotoEraser } from './profile-photo.eraser';
+import type { UserDataEraser } from './user-data-eraser';
 
 const USER_ID = '6f1c2d3e-0000-4000-8000-000000000042';
 const JOB_ID = 'a'.repeat(32);
 const KEY = 'photos/6f1c2d3e/abc.webp';
 
 describe('ProfilePhotoEraser', () => {
-  let eraser: ProfilePhotoEraser;
+  let eraser: UserDataEraser; // the contract, as the worker calls it
   const users = { findOne: jest.fn(), update: jest.fn() };
   const storage = { delete: jest.fn() };
 

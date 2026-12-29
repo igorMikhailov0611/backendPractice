@@ -32,7 +32,11 @@ import { RequirePermission } from '@/modules/rbac/decorators/require-permission.
 
 import { FormatTargetsDto } from '../dto/format-targets.dto';
 import { TRANSFORMATIONS_PERMISSION } from '../permissions/transformation-permissions';
-import { clientGoneSignal, sendConvertedFile } from '../send-converted-file';
+import {
+  clientGoneSignal,
+  CONVERSION_HEADERS,
+  sendConversion,
+} from '../send-converted-file';
 import { TransformationsService } from '../transformations.service';
 import { TransformerRegistry } from '../transformer-registry';
 import { TEXT_FORMATS } from './text-formats';
@@ -93,12 +97,14 @@ export class ConvertController {
           type: 'string',
           enum: ['true', 'false'],
           description:
-            'Keep a copy of the result for 90 days. It is stored after the response: see `storageStatus` in the history. Default: false',
+            'Keep a copy of the result for a limited time (90 days unless configured otherwise). It is ' +
+            'stored after the response: see `storageStatus` and `fileExpiresAt` in the history. Default: false',
         },
       },
     },
   })
   @ApiOkResponse({
+    headers: CONVERSION_HEADERS,
     description:
       'The converted file as `converted.<ext>`. CSV values stay strings; JSON and YAML become CSV only ' +
       'as a non-empty array of flat objects with the same keys. YAML is read as version 1.2.\n\n' +
@@ -150,6 +156,6 @@ export class ConvertController {
       request,
       clientGoneSignal(reply),
     );
-    return sendConvertedFile(file, reply);
+    return sendConversion(file, reply);
   }
 }

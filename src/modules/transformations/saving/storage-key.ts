@@ -14,3 +14,7 @@ export const newFileName = (extension: string): string =>
  * and deleted, even when its history row is gone.
  */
 export const storageKeyOf = (fileName: string): string => PREFIX + fileName;
+
+/** The other direction: which local copy belongs to a row. */
+export const fileNameOf = (storageKey: string): string =>
+  storageKey.slice(PREFIX.length);

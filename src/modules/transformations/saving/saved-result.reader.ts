@@ -12,6 +12,13 @@ import {
 } from '@/core/storage/storage.adapter';
 import { TempWorkspaces } from '@/core/temp/temp-workspace';
 
+import { hasStoredFile } from '../history/has-stored-file';
+import {
+  auditAccess,
+  auditResult,
+  elapsedMs,
+  type HistoryAccess,
+} from '../history/history-access';
 import {
   Transformation,
   TransformationStorageStatus,
@@ -29,7 +36,7 @@ const unavailable = () =>
 const notFound = (message: string) =>
   new ApiException(HttpStatus.NOT_FOUND, 'not_found', message);
 
-/** Opens a saved result for download (spec §5 "Secure Download", plan D4). */
+/** Opens a saved result for download (storage doc 1.3.2). */
 @Injectable()
 export class SavedResultReader {
   private readonly logger = new Logger(SavedResultReader.name);
@@ -43,10 +50,32 @@ export class SavedResultReader {
   ) {}
 
   /**
-   * The caller has already checked that the actor may read `userId`'s results.
-   * @throws ApiException 404, 409, 410 or 503.
+   * The route's permission has already been checked. One audit line per call, whatever the outcome: the
+   * log also shows who tried to get which file (storage doc 1.5).
+   * @throws ApiException 404, 409 or 503.
    */
   async open(
+    access: HistoryAccess,
+    itemId: string,
+    clientGone: AbortSignal,
+  ): Promise<ConvertedFile> {
+    const started = performance.now();
+    const audit = (size: number | 'none', result: string) =>
+      this.logger.log(
+        `transformation.download ${auditAccess(access)} transformationId=${itemId} ` +
+          `size=${size} result=${result} durationMs=${elapsedMs(started)}`,
+      );
+    try {
+      const file = await this.find(access.ownerUserId, itemId, clientGone);
+      audit(file.size, 'success');
+      return file;
+    } catch (error) {
+      audit('none', clientGone.aborted ? 'client_aborted' : auditResult(error));
+      throw error;
+    }
+  }
+
+  private async find(
     userId: string,
     itemId: string,
     clientGone: AbortSignal,
@@ -118,25 +147,27 @@ export class SavedResultReader {
     }
   }
 
-  /** Only a stored result has a file to give; each other state gets the answer a client can act on. */
-  private keyOf({ storageStatus, storageKey }: Transformation): string {
-    switch (storageStatus) {
-      case TransformationStorageStatus.Stored:
-        return storageKey!; // CHK_transformations_storage_key
+  /**
+   * Only `pending` has its own answer, because waiting helps. Not saved, failed and expired are all 404.
+   *
+   * The expiry is checked here, not left to the retention job: that runs once a day, and a file must not
+   * stay readable for up to a day longer than promised.
+   */
+  private keyOf(row: Transformation): string {
+    switch (row.storageStatus) {
+      case TransformationStorageStatus.Available:
+        if (hasStoredFile(row.storageStatus, row.storedFileUntil)) {
+          return row.storedFileKey!; // set: CHK_transformations_storage_fields
+        }
+        throw notFound('This conversion has no saved result');
       case TransformationStorageStatus.Pending:
         throw new ApiException(
           HttpStatus.CONFLICT,
-          'conflict',
+          'file_not_ready',
           'The result is still being saved, try again later',
         );
-      case TransformationStorageStatus.Expired:
-        throw new ApiException(
-          HttpStatus.GONE,
-          'gone',
-          'The saved result has expired',
-        );
-      case TransformationStorageStatus.Failed:
-      case null:
+      case TransformationStorageStatus.Error:
+      case TransformationStorageStatus.NotRequested:
         throw notFound('This conversion has no saved result');
     }
   }

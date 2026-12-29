@@ -8,6 +8,7 @@ import { LoginFailures } from '@/modules/auth/login-failures.service';
 
 import { User } from '../entities/user.entity';
 import { LoginFailuresEraser } from './login-failures.eraser';
+import type { UserDataEraser } from './user-data-eraser';
 
 const USER_ID = '6f1c2d3e-0000-4000-8000-000000000042';
 const JOB_ID = 'a'.repeat(32);
@@ -15,7 +16,7 @@ const KEY = 'k'.repeat(32);
 const EMAIL = 'leaving@example.com';
 
 describe('LoginFailuresEraser', () => {
-  let eraser: LoginFailuresEraser;
+  let eraser: UserDataEraser; // the contract, as the worker calls it
   const users = { findOne: jest.fn() };
   const failures = { delete: jest.fn() };
   const config = { get: jest.fn(() => KEY) };

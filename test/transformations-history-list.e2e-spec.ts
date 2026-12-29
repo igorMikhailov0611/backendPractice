@@ -4,6 +4,10 @@ import { Logger } from '@nestjs/common';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DataSource } from 'typeorm';
 
+import {
+  TransformationStatus,
+  TransformationType,
+} from '@/modules/transformations/history/transformation.entity';
 import * as historySql from '@/modules/transformations/history/transformation-history.sql';
 import { TransformationPermissionSeeder } from '@/modules/transformations/permissions/transformation-permission-seeder.service';
 
@@ -23,8 +27,8 @@ interface Account {
 describe('GET /api/transformations/history (e2e, step D1)', () => {
   let app: NestFastifyApplication;
   let db: DataSource;
-  let admin: Account; // has every action, so also history_any
-  let user: Account; // role `user`: history, but not history_any
+  let admin: Account;
+  let user: Account;
   let other: Account;
 
   beforeAll(async () => {
@@ -139,9 +143,10 @@ describe('GET /api/transformations/history (e2e, step D1)', () => {
           outputSize: converted.rawPayload.length,
           durationMs: expect.any(Number) as number,
           errorCode: null,
-          storageStatus: null,
+          storageStatus: 'not_requested',
+          hasStoredFile: false,
+          fileExpiresAt: null,
           createdAt: expect.stringMatching(/Z$/) as string,
-          completedAt: expect.stringMatching(/Z$/) as string,
         },
       ],
       nextCursor: null,
@@ -163,6 +168,55 @@ describe('GET /api/transformations/history (e2e, step D1)', () => {
       }),
     ]);
   });
+
+  const LATER = '2099-01-01T00:00:00.000Z';
+  const PAST = '2026-01-02T00:00:00.000Z';
+  it.each([
+    ['not_requested', null, null, null, false],
+    ['pending', 'secret-key', null, null, false],
+    ['available', 'secret-key', LATER, null, true],
+    // Expired, but the daily cleanup has not run yet: the download already says 404.
+    ['available', 'secret-key', PAST, null, false],
+    ['error', 'secret-key', null, 'copy_lost', false],
+  ])(
+    'saved copy %s (key %s, until %s): neither the key nor the error code is shown',
+    async (storageStatus, key, until, code, hasStoredFile) => {
+      const id = await add(user.id, '2026-01-01T00:00:00Z');
+      await db.query(
+        `UPDATE transformations SET storage_status = $2, stored_file_key = $3,
+           stored_file_until = $4, storage_error_code = $5 WHERE id = $1`,
+        [id, storageStatus, key, until, code],
+      );
+
+      const res = await get();
+
+      const [item] = res.json<Page>().items;
+      expect(item).toMatchObject({
+        storageStatus,
+        hasStoredFile,
+        fileExpiresAt: until,
+      });
+      // Exactly the fields of history doc 1.3.4.
+      expect(Object.keys(item).sort()).toEqual(
+        [
+          'id',
+          'type',
+          'sourceFormat',
+          'targetFormat',
+          'status',
+          'inputSize',
+          'outputSize',
+          'durationMs',
+          'errorCode',
+          'createdAt',
+          'storageStatus',
+          'hasStoredFile',
+          'fileExpiresAt',
+        ].sort(),
+      );
+      expect(res.body).not.toMatch(/secret-key|copy_lost/);
+    },
+  );
 
   describe('pages', () => {
     // Two pairs share a time; the last two times are one microsecond apart.
@@ -201,23 +255,72 @@ describe('GET /api/transformations/history (e2e, step D1)', () => {
       expect((await page('limit=1')).items[0].id).toBe(late);
     });
 
-    it('a changed limit, a damaged cursor or one of another user → 400 invalid_cursor', async () => {
+    it("someone else's cursor only moves the position: the rows are still the caller's own", async () => {
       const { nextCursor } = await page('limit=1');
-      const { nextCursor: foreign } = await page(
-        `limit=1&userId=${user.id}`,
-        admin.token,
-      );
+      const mine = await add(other.id, '2025-01-01T00:00:00Z');
+
+      const body = await page(`limit=1&cursor=${nextCursor}`, other.token);
+
+      const own = await page('', other.token);
+      expect(own.items.map(({ id }) => id)).toContain(mine);
+      for (const { id } of body.items) expect(expected).not.toContain(id);
+    });
+
+    it('a changed limit or filter, or a damaged cursor → 400 invalid_cursor', async () => {
+      const { nextCursor } = await page('limit=1');
+      const filtered = await page('limit=1&type=file');
 
       const refused = [
         await get(`limit=2&cursor=${nextCursor}`),
+        await get(`limit=1&status=success&cursor=${nextCursor}`),
+        await get(`limit=1&cursor=${filtered.nextCursor}`),
         await get(`limit=1&cursor=${nextCursor!.slice(0, -2)}AA`),
         await get('limit=1&cursor='),
-        await get(`limit=1&cursor=${foreign}`, other.token),
       ];
       for (const res of refused) {
         expect(res.statusCode).toBe(400);
         expect(res.json()).toMatchObject({ code: 'invalid_cursor' });
       }
+    });
+  });
+
+  describe('filters', () => {
+    const FROM = '2026-01-01T00:00:00.000Z';
+    const TO = '2026-01-02T00:00:00.000Z';
+    /** name → id */
+    let ids: Record<string, string>;
+
+    beforeEach(async () => {
+      ids = {
+        before: await add(user.id, '2025-12-31T23:59:59.999Z'),
+        from: await add(user.id, FROM),
+        failed: await add(user.id, '2026-01-01T12:00:00Z', true),
+        image: await add(user.id, '2026-01-01T13:00:00Z'),
+        to: await add(user.id, TO),
+      };
+      await db.query(
+        `UPDATE transformations SET type = 'image', source_format = 'png', target_format = 'jpeg' WHERE id = $1`,
+        [ids.image],
+      );
+      await add(other.id, '2026-01-01T12:00:00Z', true); // must never appear
+    });
+
+    it.each([
+      ['type=image', ['image']],
+      ['type=file', ['to', 'failed', 'from', 'before']],
+      ['sourceFormat=png', ['image']],
+      ['targetFormat=jpeg', ['image']],
+      ['status=error', ['failed']],
+      ['type=file&status=success', ['to', 'from', 'before']],
+      [`createdAtFrom=${FROM}`, ['to', 'image', 'failed', 'from']],
+      [`createdAtTo=${TO}`, ['image', 'failed', 'from', 'before']],
+      [`createdAtFrom=${FROM}&createdAtTo=${TO}`, ['image', 'failed', 'from']],
+      ['type=image&sourceFormat=csv', []], // valid values that never meet
+    ])('%s → %j, also page by page', async (query, names) => {
+      const wanted = names.map((name) => ids[name]);
+
+      expect((await page(query)).items.map(({ id }) => id)).toEqual(wanted);
+      expect(await walk(`${query}&limit=1`)).toEqual(wanted);
     });
   });
 
@@ -237,65 +340,40 @@ describe('GET /api/transformations/history (e2e, step D1)', () => {
       expect(res.statusCode).toBe(403);
       expect(res.json()).toMatchObject(denied);
     });
-
-    it('own id in userId needs no history_any', async () => {
-      const id = await add(user.id, '2026-01-01T00:00:00Z');
-
-      const body = await page(`userId=${user.id}`);
-
-      expect(body.items.map((item) => item.id)).toEqual([id]);
-    });
-
-    it('another user without history_any → the same 403 for a real, an unknown and a non-UUID id', async () => {
-      for (const id of [other.id, randomUUID(), 'abc']) {
-        const res = await get(`userId=${id}`);
-        expect(res.statusCode).toBe(403);
-        expect(res.json()).toMatchObject(denied);
-      }
-    });
-
-    it('with history_any: that user only; unknown or non-UUID id → 404', async () => {
-      const id = await add(user.id, '2026-01-01T00:00:00Z');
-      await add(other.id, '2026-01-01T00:00:00Z');
-
-      const body = await page(`userId=${user.id}`, admin.token);
-
-      expect(body.items.map((item) => item.id)).toEqual([id]);
-      for (const unknown of [randomUUID(), 'abc']) {
-        const res = await get(`userId=${unknown}`, admin.token);
-        expect(res.statusCode).toBe(404);
-        expect(res.json()).toMatchObject({ code: 'not_found' });
-      }
-    });
   });
 
-  it.each(['limit=0', 'limit=101', 'limit=1&limit=2', 'sort=id', 'userId=a.b'])(
-    '%s → 400 bad_request',
-    async (query) => {
-      const res = await get(query);
+  it.each([
+    'limit=0',
+    'limit=101',
+    'limit=1&limit=2',
+    'sort=id',
+    // Refused, not ignored: a client must not take its own rows for another user's.
+    'userId=11111111-1111-4111-8111-111111111111',
+    'type=text',
+    'targetFormat=svg',
+    'createdAtFrom=2026-01-01',
+    'createdAtFrom=2026-01-02T00:00:00Z&createdAtTo=2026-01-01T00:00:00Z',
+  ])('%s → 400 bad_request', async (query) => {
+    const res = await get(query);
 
-      expect(res.statusCode).toBe(400);
-      expect(res.json()).toMatchObject({ code: 'bad_request' });
-    },
-  );
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ code: 'bad_request' });
+  });
 
-  it('logs one line, without the cursor or whose history it was', async () => {
+  it('logs one line: the names of the filters, not their values', async () => {
     await add(user.id, '2026-01-01T00:00:00Z');
     const lines: string[] = [];
     jest
       .spyOn(Logger.prototype, 'log')
       .mockImplementation((m: unknown) => void lines.push(String(m)));
 
-    await page(`userId=${user.id}`, admin.token);
+    await page('type=file&status=success');
 
-    expect(lines.join('\n')).not.toContain(user.id);
     expect(
       lines.filter((l) => l.startsWith('transformations.history ')),
     ).toEqual([
       expect.stringMatching(
-        new RegExp(
-          `actorUserId=${admin.id} scope=any limit=20 count=1 hasNext=false durationMs=\\d+$`,
-        ),
+        `actorUserId=${user.id} scope=own filters=type,status limit=20 count=1 result=success durationMs=\\d+$`,
       ),
     ]);
   });
@@ -311,14 +389,19 @@ describe('GET /api/transformations/history (e2e, step D1)', () => {
     expect(res.json()).toMatchObject({ code: 'service_unavailable' });
   }, 10_000);
 
-  it('the index gives the order: no sort step', async () => {
+  it('the index gives the order, also with every filter: no sort step', async () => {
     const { sql, params } = historySql.buildHistoryQuery(
-      { userId: user.id, limit: 20, sort: 'createdAt', order: 'desc' },
-      '2026-12-29T12:00:00.000000Z',
+      user.id,
       {
-        lastSortValue: '2026-01-01T00:00:00.000000Z',
-        lastTieBreaker: randomUUID(),
+        limit: 20,
+        type: TransformationType.File,
+        sourceFormat: 'csv',
+        targetFormat: 'json',
+        status: TransformationStatus.Success,
+        createdAtFrom: '2025-01-01T00:00:00.000Z',
+        createdAtTo: '2027-01-01T00:00:00.000Z',
       },
+      { createdAt: '2026-01-01T00:00:00.000000Z', id: randomUUID() },
     );
     const plan = await db.transaction(async (manager) => {
       // The test table is tiny, so Postgres would read it whole; ask what it does when it cannot.
