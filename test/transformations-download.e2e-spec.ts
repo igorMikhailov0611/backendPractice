@@ -32,8 +32,8 @@ describe('downloading a saved result (e2e, step D4)', () => {
   let app: NestFastifyApplication;
   let db: DataSource;
   let storage: StorageAdapter;
-  let admin: Account; // every action, so also download_any
-  let user: Account; // download, but not download_any
+  let admin: Account; // every action
+  let user: Account;
   let other: Account;
 
   beforeAll(async () => {
@@ -97,18 +97,21 @@ describe('downloading a saved result (e2e, step D4)', () => {
       cookies: token ? { access_token: token } : {},
     });
 
-  /** A row in the given state; for `stored` also its file. */
-  const add = async (owner: string, status: string | null) => {
+  /** A row in the given state; for `available` also its file. */
+  const add = async (owner: string, status: string) => {
     const id = randomUUID();
     const key =
-      status && status !== 'expired' ? `transformations/${id}.json` : null;
-    if (key && status === 'stored') {
+      status !== 'not_requested' ? `transformations/${id}.json` : null;
+    if (key && status === 'available') {
       await storage.write(key, Buffer.from('{"a":1}'), 'application/json');
     }
     await db.query(
       `INSERT INTO transformations (id, user_id, type, source_format, target_format, status,
-         input_size, output_size, duration_ms, created_at, completed_at, storage_key, storage_status)
-       VALUES ($1, $2, 'file', 'csv', 'json', 'success', 1, 7, 1, now(), now(), $3, $4)`,
+         input_size, output_size, duration_ms, created_at, completed_at, stored_file_key, storage_status,
+         stored_file_until, storage_error_code)
+       VALUES ($1, $2, 'file', 'csv', 'json', 'success', 1, 7, 1, now(), now(), $3, $4,
+         CASE WHEN $4::transformation_storage_status = 'available' THEN now() + interval '1 day' END,
+         CASE WHEN $4::transformation_storage_status = 'error' THEN 'storage_unavailable' END)`,
       [id, owner, key, status],
     );
     return id;
@@ -157,10 +160,9 @@ describe('downloading a saved result (e2e, step D4)', () => {
   });
 
   it.each([
-    ['pending', 409, 'conflict'],
-    ['expired', 410, 'gone'],
-    ['failed', 404, 'not_found'],
-    [null, 404, 'not_found'],
+    ['pending', 409, 'file_not_ready'],
+    ['error', 404, 'not_found'],
+    ['not_requested', 404, 'not_found'],
   ])('storage status %s → %i %s', async (status, http, code) => {
     const res = await download(await add(user.id, status));
 
@@ -175,15 +177,15 @@ describe('downloading a saved result (e2e, step D4)', () => {
     });
 
     it('without transformations@download → 403, even for the own file', async () => {
-      const id = await add(user.id, 'stored');
+      const id = await add(user.id, 'available');
       await db.query('DELETE FROM user_roles WHERE user_id = $1', [user.id]);
       await db.query('UPDATE rbac_policy_state SET version = version + 1');
 
       expect((await download(id)).statusCode).toBe(403);
     });
 
-    it("another user's item answers exactly like an unknown one, also to an admin who did not name the user", async () => {
-      const foreign = await add(other.id, 'stored');
+    it("another user's item answers exactly like an unknown one, also to an admin: this route is for own files", async () => {
+      const foreign = await add(other.id, 'available');
       const unknown = await download(randomUUID());
 
       expect(unknown.statusCode).toBe(404);
@@ -196,26 +198,6 @@ describe('downloading a saved result (e2e, step D4)', () => {
         expect(res.json()).toEqual(unknown.json());
       }
     });
-
-    it('userId of another user without download_any → 403, whether the item exists or not', async () => {
-      const foreign = await add(other.id, 'stored');
-
-      for (const id of [foreign, randomUUID()]) {
-        const res = await download(id, { query: `?userId=${other.id}` });
-        expect(res.statusCode).toBe(403);
-        expect(res.json()).toMatchObject({ code: 'permission_denied' });
-      }
-    });
-
-    it('with download_any: the file of that user; a wrong or impossible userId → 404', async () => {
-      const id = await add(user.id, 'stored');
-      const as = (userId: string) =>
-        download(id, { token: admin.token, query: `?userId=${userId}` });
-
-      expect((await as(user.id)).body).toBe('{"a":1}');
-      expect((await as(other.id)).statusCode).toBe(404);
-      expect((await as('abc')).statusCode).toBe(404);
-    });
   });
 
   it.each(['a.b', 'x'.repeat(129)])(
@@ -225,16 +207,18 @@ describe('downloading a saved result (e2e, step D4)', () => {
     },
   );
 
-  it('an unknown parameter → 400', async () => {
-    const res = await download(randomUUID(), { query: '?inline=1' });
-    expect(res.statusCode).toBe(400);
+  it('any parameter → 400, userId too: it must not be ignored in silence', async () => {
+    const id = await add(user.id, 'available');
+    for (const query of ['?inline=1', `?userId=${user.id}`]) {
+      expect((await download(id, { query })).statusCode).toBe(400);
+    }
   });
 
   describe('storage', () => {
     it.each(['unavailable', 'not_found'] as const)(
       '%s → 503 with an error body; only a missing file is logged here, by id',
       async (status) => {
-        const id = await add(user.id, 'stored');
+        const id = await add(user.id, 'available');
         jest.spyOn(storage, 'read').mockResolvedValue({ status });
         const errors: string[] = [];
         jest
@@ -272,7 +256,7 @@ describe('downloading a saved result (e2e, step D4)', () => {
       ],
       ['storage sends less than it announced', () => Readable.from(['half'])],
     ])('%s → 503, not half a file', async (_name, make) => {
-      const id = await add(user.id, 'stored');
+      const id = await add(user.id, 'available');
       found(make(), 8);
       const errors: string[] = [];
       jest
@@ -301,7 +285,7 @@ describe('downloading a saved result (e2e, step D4)', () => {
       );
 
     it('storage is finished before the client reads: a slow client cannot hit its timeout', async () => {
-      const id = await add(user.id, 'stored');
+      const id = await add(user.id, 'available');
       // Far more than the socket buffers hold.
       const size = 20 * 1024 * 1024;
       const stream = Readable.from([Buffer.alloc(size)]);
@@ -317,7 +301,7 @@ describe('downloading a saved result (e2e, step D4)', () => {
     });
 
     it('the client leaves while the file is being fetched → the storage stream is closed, no error is logged', async () => {
-      const id = await add(user.id, 'stored');
+      const id = await add(user.id, 'available');
       const errors = jest.spyOn(Logger.prototype, 'error');
       let req: ClientRequest | undefined = undefined;
       // Never ends by itself.
@@ -335,17 +319,24 @@ describe('downloading a saved result (e2e, step D4)', () => {
     });
   });
 
-  it('logs one line: ids, scope and size, never the key', async () => {
-    const id = await add(user.id, 'stored');
+  it('logs one line per download, successful or not, never the key', async () => {
+    const id = await add(user.id, 'available');
     const lines: string[] = [];
     jest
       .spyOn(Logger.prototype, 'log')
       .mockImplementation((m: unknown) => void lines.push(String(m)));
 
-    await download(id, { token: admin.token, query: `?userId=${user.id}` });
+    await download(id);
+    await download(await add(user.id, 'pending'));
 
+    const who = `actorUserId=${user.id} scope=own`;
     expect(lines.filter((l) => l.startsWith('transformation.'))).toEqual([
-      `transformation.download actorUserId=${admin.id} transformationId=${id} scope=any size=7`,
+      expect.stringMatching(
+        `^transformation.download ${who} transformationId=${id} size=7 result=success durationMs=\\d+$`,
+      ),
+      expect.stringMatching(
+        `^transformation.download ${who} transformationId=\\S+ size=none result=file_not_ready durationMs=\\d+$`,
+      ),
     ]);
   });
 });

@@ -17,6 +17,15 @@ export interface KeptFile {
   ageMs: number;
 }
 
+/**
+ * `missing`: the file is gone for good. `unavailable`: it cannot be read right now (permissions, disk), so
+ * it must not be given up.
+ */
+export type KeptRead =
+  | { status: 'found'; bytes: Buffer }
+  | { status: 'missing' }
+  | { status: 'unavailable' };
+
 const codeOf = (error: unknown): string =>
   (error as NodeJS.ErrnoException)?.code ?? 'unknown';
 
@@ -70,15 +79,16 @@ export class KeptFiles {
     return files;
   }
 
-  /** @returns null when it cannot be read, e.g. because it is already gone. */
-  async read(name: string): Promise<Buffer | null> {
+  /** Never throws for a file problem. */
+  async read(name: string): Promise<KeptRead> {
+    // Cannot exist. Not an exception: one bad name must not stop a job that works through many.
+    if (!NAME.test(name)) return { status: 'missing' };
     try {
-      return await readFile(this.pathOf(name));
+      return { status: 'found', bytes: await readFile(this.pathOf(name)) };
     } catch (error) {
-      if (codeOf(error) !== 'ENOENT') {
-        this.logger.warn(`temp.kept_failed op=read code=${codeOf(error)}`);
-      }
-      return null;
+      if (codeOf(error) === 'ENOENT') return { status: 'missing' };
+      this.logger.warn(`temp.kept_failed op=read code=${codeOf(error)}`);
+      return { status: 'unavailable' };
     }
   }
 

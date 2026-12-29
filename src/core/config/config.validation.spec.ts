@@ -327,7 +327,7 @@ describe('configValidationSchema', () => {
       });
     });
 
-    it.each([
+    it.each<[string | undefined, string]>([
       [undefined, 'missing'],
       ['', 'empty'],
       ['m'.repeat(31), '31 bytes'],
@@ -379,7 +379,7 @@ describe('configValidationSchema', () => {
       });
     });
 
-    it.each([
+    it.each<[string | undefined, string]>([
       [undefined, 'missing'],
       ['', 'empty'],
       ['d'.repeat(31), '31 bytes'],
@@ -443,7 +443,7 @@ describe('configValidationSchema', () => {
       ).toBeUndefined();
     });
 
-    it.each([
+    it.each<[string | undefined, string]>([
       [undefined, 'missing'],
       ['', 'empty'],
     ])('rejects USER_LIST_CURSOR_HMAC_KEYS %p (%s)', (ring) => {
@@ -477,7 +477,7 @@ describe('configValidationSchema', () => {
       expect(message).not.toContain(short);
     });
 
-    it.each([
+    it.each<[string | undefined, string]>([
       [undefined, 'missing'],
       ['', 'empty'],
       ['k/1', 'outside [A-Za-z0-9_-]'],
@@ -676,6 +676,36 @@ describe('configValidationSchema', () => {
 
     it('accepts an empty waiting line (TRANSFORM_QUEUE_LIMIT=0)', () => {
       expect(errorPaths({ TRANSFORM_QUEUE_LIMIT: '0' })).toBeUndefined();
+    });
+
+    it('history and saved results: 90 days each, 60 reads per minute', () => {
+      expect(validate().value).toMatchObject({
+        TRANSFORM_RESULT_RETENTION_DAYS: 90,
+        TRANSFORM_HISTORY_RETENTION_DAYS: 90,
+        TRANSFORM_HISTORY_RATE_LIMIT: 60,
+      });
+    });
+
+    it.each([
+      'TRANSFORM_RESULT_RETENTION_DAYS',
+      'TRANSFORM_HISTORY_RETENTION_DAYS',
+      'TRANSFORM_HISTORY_RATE_LIMIT',
+    ])(
+      'converts %s from a string and rejects 0, a negative and a fraction',
+      (key) => {
+        expect(validate({ [key]: '70' }).value).toMatchObject({ [key]: 70 });
+        for (const bad of ['0', '-1', '1.5', 'many']) {
+          expect(errorPaths({ [key]: bad })).toEqual([key]);
+        }
+      },
+    );
+
+    it.each([
+      'TRANSFORM_RESULT_RETENTION_DAYS',
+      'TRANSFORM_HISTORY_RETENTION_DAYS',
+    ])('%s is at most 10 years: 7776000 was meant as seconds', (key) => {
+      expect(errorPaths({ [key]: '3650' })).toBeUndefined();
+      expect(errorPaths({ [key]: '7776000' })).toEqual([key]);
     });
   });
 });

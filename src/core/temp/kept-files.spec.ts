@@ -48,12 +48,15 @@ describe('KeptFiles', () => {
     await expect(stat(path)).rejects.toThrow();
     expect((await stat(join(root, 'kept'))).mode & 0o077).toBe(0);
     expect((await kept.list()).map(({ name }) => name)).toEqual([NAME]);
-    expect((await kept.read(NAME))?.toString()).toBe('result');
+    expect(await kept.read(NAME)).toEqual({
+      status: 'found',
+      bytes: Buffer.from('result'),
+    });
 
     await kept.remove(NAME);
     await kept.remove(NAME); // already gone is fine
     expect(await kept.list()).toEqual([]);
-    expect(await kept.read(NAME)).toBeNull();
+    expect(await kept.read(NAME)).toEqual({ status: 'missing' });
     expect(logs).toEqual([]);
   });
 
@@ -73,10 +76,17 @@ describe('KeptFiles', () => {
   });
 
   it('a name that is a path is refused', async () => {
-    await expect(kept.read('../../etc/passwd')).resolves.toBeNull();
+    expect(await kept.read('../../etc/passwd')).toEqual({ status: 'missing' });
     await expect(kept.keep(await output(), '../x')).rejects.toMatchObject({
       code: 'service_unavailable',
     });
+  });
+
+  it('a file that is there but cannot be read is not "missing"; no path in the log', async () => {
+    await mkdir(join(root, 'kept', NAME), { recursive: true }); // a folder: EISDIR
+
+    expect(await kept.read(NAME)).toEqual({ status: 'unavailable' });
+    expect(logs).toEqual(['temp.kept_failed op=read code=EISDIR']);
   });
 
   it('a file that cannot be moved → 503, and no path in the log', async () => {

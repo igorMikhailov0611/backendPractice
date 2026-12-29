@@ -6,7 +6,7 @@ import {
   TransformationType,
 } from '../history/transformation.entity';
 
-/** One finished conversion (common doc 1.3.3): metadata only, never content or a file name. */
+/** One finished conversion (history doc 1.3.4): metadata only, never content, a file name or a storage key. */
 export class HistoryItemDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
@@ -49,18 +49,28 @@ export class HistoryItemDto {
 
   @ApiProperty({
     enum: TransformationStorageStatus,
-    nullable: true,
     description:
-      'The saved copy: `pending` = being saved, `stored`, `failed` = could not be saved, `expired` = ' +
-      'removed after its time; `null` = `save` was not requested',
+      'The saved copy: `pending` = being saved, `available`, `error` = could not be saved, ' +
+      '`not_requested` = never saved, or removed after its time',
   })
-  storageStatus: TransformationStorageStatus | null;
+  storageStatus: TransformationStorageStatus;
+
+  @ApiProperty({
+    description:
+      'Whether the download works right now: `available` and not past `fileExpiresAt`',
+  })
+  hasStoredFile: boolean;
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description: 'When the saved copy goes, UTC; `null` when there is none',
+  })
+  fileExpiresAt: string | null;
 
   @ApiProperty({ format: 'date-time', description: 'Start, UTC' })
   createdAt: string;
-
-  @ApiProperty({ format: 'date-time', description: 'End, UTC' })
-  completedAt: string;
 }
 
 export class HistoryPageDto {
@@ -71,7 +81,7 @@ export class HistoryPageDto {
     type: String,
     nullable: true,
     description:
-      'Opaque cursor for the next page; `null` = no more. Valid 15 minutes from the first page',
+      'Opaque cursor for the next page; `null` = no more. Send it with the same filters and `limit`',
   })
   nextCursor: string | null;
 }

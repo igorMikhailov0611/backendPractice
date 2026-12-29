@@ -8,7 +8,7 @@ const minutesAgo = (m: number) => new Date(now.getTime() - m * 60_000);
 
 /** A live, untouched OTP challenge for a pending user, with the right code. Override one fact per test. */
 const facts = (
-  overrides: Partial<ConfirmationFacts> & {
+  overrides: Partial<Omit<ConfirmationFacts, 'challenge'>> & {
     challenge?: Partial<NonNullable<ConfirmationFacts['challenge']>> | null;
   } = {},
 ): ConfirmationFacts => {

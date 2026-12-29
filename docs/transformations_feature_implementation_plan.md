@@ -153,6 +153,10 @@ CommonJS build). `saxes` has had no release since 2022; I use it because it is s
 
 ## Part D — History and saved files
 
+> **Replaced.** The mentor's docs for this part have arrived. The current plan is
+> [transformations_history_storage_feature_implementation_plan.md](transformations_history_storage_feature_implementation_plan.md).
+> The text below describes the first version (steps D1–D5) and is kept as history.
+
 Spec §5 "Transformation History & Storage Retention" is the source, with common doc 4.2.0 §1.1 for the permissions:
 
 > "**History (`GET /api/transformations/history`)**: Requires `transformations@history` (or `transformations@history_any`).

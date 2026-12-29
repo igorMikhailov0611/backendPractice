@@ -57,9 +57,17 @@ no `totalCount`). The reconciled decisions are in
 [docs/transformations_text_requirements.md](../docs/transformations_text_requirements.md) and
 [docs/transformations_images_requirements.md](../docs/transformations_images_requirements.md) win over the spec
 (conversions run in killable child processes, whole documents are loaded only there, temp files live in `TempWorkspace`,
-history failure → 503). No mentor doc covers saved results and the history (`save=true`, `GET /api/transformations/history`,
-`/history/{itemId}/download`, 90-day retention): they follow spec §5 and Part D of the plan. The reconciled decisions are in
-[docs/transformations_feature_implementation_plan.md](../docs/transformations_feature_implementation_plan.md).
+history failure → 503). The reconciled decisions are in
+[docs/transformations_feature_implementation_plan.md](../docs/transformations_feature_implementation_plan.md) (Parts A–C).
+
+**Exception — transformation history & saved results:** for `GET /api/transformations/history`, `/history/{itemId}/download`,
+their `/admin/users/{userId}/transformations/history` counterparts, `save=true`, the storage columns and the retention, the
+mentor's [docs/transformations_history_requirements.md](../docs/transformations_history_requirements.md) and
+[docs/transformations_storage_requirements.md](../docs/transformations_storage_requirements.md) win over the spec (separate
+admin routes, unsigned cursor that carries its filters, no `snapshotAt`, `pending` rows are the upload queue, a failed copy
+is still 200, expired file → 404, history rows deleted after 90 days). The reconciled decisions are in
+[docs/transformations_history_storage_feature_implementation_plan.md](../docs/transformations_history_storage_feature_implementation_plan.md),
+which replaces Part D of the plan above.
 
 ## Who you are working with
 
@@ -90,7 +98,8 @@ training project, so learning matters as much as working code:
 cp .env.example .env          # first run only, then fill in the secrets
 docker compose up -d          # local Postgres + Mailpit (reads .env)
 npm run start:dev             # dev server with watch
-npm run build                 # tsc via nest build — use as the type-check
+npm run build                 # tsc via nest build — app code only, without the tests
+npm run typecheck             # tsc --noEmit — app code and all tests; writes nothing
 npm run lint                  # eslint --fix
 npm run format                # prettier
 npm test                      # unit tests (*.spec.ts under src/)
@@ -100,7 +109,7 @@ npm run migration:generate    # diff entities vs DB → new migration (DB must b
 npm run migration:run | migration:revert | migration:show
 ```
 
-After changing code, run `npm run build` and the relevant tests before calling the step done.
+After changing code, run `npm run build`, `npm run typecheck` and the relevant tests before calling the step done.
 
 ## Architecture
 

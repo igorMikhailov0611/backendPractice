@@ -17,8 +17,8 @@ export const ERROR_CODES = [
   'self_confirmation_required',
   'not_found',
   'conflict',
-  // Not in the spec: a saved conversion result that existed and was removed after its time (410).
-  'gone',
+  // Storage doc 1.3.2: the saved conversion result is still `pending` (409).
+  'file_not_ready',
   'payload_too_large',
   'unsupported_media_type',
   'rate_limit_exceeded',

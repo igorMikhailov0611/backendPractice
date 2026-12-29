@@ -34,6 +34,7 @@ process.env.DELETION_STATUS_RATE_LIMIT = '1000';
 // the per-actor one per request (lowered by users-list.e2e-spec.ts via overrideConfig).
 process.env.USER_LIST_RATE_LIMIT_IP = '1000';
 process.env.USER_LIST_RATE_LIMIT_USER = '1000';
+process.env.TRANSFORM_HISTORY_RATE_LIMIT = '1000';
 
 // A fixed allowlist, independent of the developer's .env, for the CSRF tests.
 process.env.TRUSTED_ORIGINS = 'https://app.e2e.test';

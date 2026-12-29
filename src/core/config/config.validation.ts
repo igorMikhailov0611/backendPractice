@@ -217,6 +217,13 @@ const byteLimit = (defaultBytes: number) =>
 /** The hard limit from spec §1 (504 row). Config may shorten it (tests do), never extend it. */
 const TRANSFORM_MAX_TIMEOUT_MS = 30_000;
 
+/**
+ * A retention period in whole days. At least 1: `0` would delete everything at the next cleanup. The
+ * upper bound (10 years) catches a value meant as seconds or milliseconds, which would keep data for ever.
+ */
+const retentionDays = () =>
+  Joi.number().integer().min(1).max(3650).optional().default(90);
+
 export const configValidationSchema = Joi.object<Config>({
   PORT: Joi.number().port().required(),
   // 'test': Jest always sets NODE_ENV=test, and real env vars win over .env.
@@ -470,6 +477,14 @@ export const configValidationSchema = Joi.object<Config>({
     .min(1)
     .optional()
     .default(join(tmpdir(), 'backend-practice-transform')),
+  // History doc §1.1 and §1.6, storage doc §1.1.
+  TRANSFORM_RESULT_RETENTION_DAYS: retentionDays(),
+  TRANSFORM_HISTORY_RETENTION_DAYS: retentionDays(),
+  TRANSFORM_HISTORY_RATE_LIMIT: Joi.number()
+    .integer()
+    .min(1)
+    .optional()
+    .default(60),
 
   /**
    * RBAC initial load. A malformed id stops the boot (a typo must not silently skip the bootstrap);

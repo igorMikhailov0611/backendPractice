@@ -5,19 +5,19 @@ import { JobsModule } from '@/core/jobs/jobs.module';
 import { StorageModule } from '@/core/storage/storage.module';
 import { TempModule } from '@/core/temp/temp.module';
 
-import { RbacModule } from '@/modules/rbac/rbac.module';
 import { UsersModule } from '@/modules/users/users.module';
 
 import { ConversionRunner } from './engine/conversion-runner';
+import { AdminTransformationHistoryController } from './history/admin-transformation-history.controller';
 import { TransformationHistoryController } from './history/transformation-history.controller';
 import { TransformationHistoryModule } from './history/transformation-history.module';
 import { Transformation } from './history/transformation.entity';
+import { TransformationRetention } from './history/transformation.retention';
 import { TransformationPermissionsModule } from './permissions/transformation-permissions.module';
 import { ConvertImagesController } from './images/convert-images.controller';
 import { IMAGE_DIRECTIONS } from './images/image-formats';
 import { ImageUploadRules } from './images/image-upload.rules';
 import { SavedResultReader } from './saving/saved-result.reader';
-import { SavedResultRetention } from './saving/saved-result.retention';
 import { SavedResultUploader } from './saving/saved-result.uploader';
 import { ConvertController } from './text/convert.controller';
 import { TEXT_DIRECTIONS } from './text/text-formats';
@@ -35,21 +35,21 @@ import { TransformerRegistry } from './transformer-registry';
     TypeOrmModule.forFeature([Transformation]),
     TransformationHistoryModule,
     TransformationPermissionsModule,
-    // History of another user: the `history_any` check, then "does this user exist?".
-    RbacModule,
+    // The admin history: "does this user exist?".
     UsersModule,
   ],
   controllers: [
     ConvertController,
     ConvertImagesController,
     TransformationHistoryController,
+    AdminTransformationHistoryController,
   ],
   providers: [
     TransformationsService,
     ConversionRunner,
     SavedResultUploader,
     SavedResultReader,
-    SavedResultRetention,
+    TransformationRetention,
     TextUploadRules,
     ImageUploadRules,
     {

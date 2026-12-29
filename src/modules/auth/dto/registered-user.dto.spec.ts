@@ -7,6 +7,8 @@ describe('toRegisteredUser', () => {
     id: '35524561-6c51-4c99-88c7-708177b8e677',
     email: 'a@example.com',
     passwordHash: '$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA',
+    displayName: null,
+    photoKey: null,
     status: UserStatus.Active,
     createdAt: new Date('2026-11-16T10:00:00Z'),
     updatedAt: new Date('2026-11-16T10:00:00Z'),

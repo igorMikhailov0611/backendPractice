@@ -1,11 +1,8 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
-import { ConfigService } from '@/core/config/config.service';
-import { parseCursorKeyRing } from '@/core/config/config.validation';
 import { StorageModule } from '@/core/storage/storage.module';
 
-import { TransformationHistoryCursor } from './transformation-history-cursor';
 import { TransformationHistoryService } from './transformation-history.service';
 import { Transformation } from './transformation.entity';
 import { TransformationRecorder } from './transformation-recorder';
@@ -24,17 +21,6 @@ import { TransformationsEraser } from './transformations.eraser';
   providers: [
     TransformationRecorder,
     TransformationsEraser,
-    // The same key ring as the user list. Safe to share: each list signs under its own domain, so
-    // neither accepts the other's cursors (see CursorPurpose).
-    {
-      provide: TransformationHistoryCursor,
-      useFactory: (config: ConfigService) =>
-        new TransformationHistoryCursor(
-          parseCursorKeyRing(config.get('USER_LIST_CURSOR_HMAC_KEYS')),
-          config.get('USER_LIST_CURSOR_ACTIVE_KEY_ID'),
-        ),
-      inject: [ConfigService],
-    },
     TransformationHistoryService,
   ],
   exports: [

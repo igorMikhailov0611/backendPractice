@@ -159,7 +159,12 @@ describe('ProtectedChain.run', () => {
 
     const error = await chain
       .run(request(), PAIR, OP, { omitActorFromLog: true })
-      .catch((e: unknown) => e as ApiException);
+      .then(
+        () => {
+          throw new Error('expected a refusal');
+        },
+        (e: unknown) => e as ApiException,
+      );
 
     expect(error.code).toBe('permission_denied');
     expect(warnings).toEqual([

@@ -12,6 +12,7 @@ import type { ConfigService } from '@/core/config/config.service';
 import { StorageAdapter } from '@/core/storage/storage.adapter';
 import { TempWorkspaces } from '@/core/temp/temp-workspace';
 
+import { ownAccess } from '../history/history-access';
 import { Transformation } from '../history/transformation.entity';
 import { TransformerRegistry } from '../transformer-registry';
 import { SavedResultReader } from './saved-result.reader';
@@ -22,8 +23,9 @@ const KEY = 'transformations/secret-key.json';
 const CONTENT = '{"a":1}';
 
 const row = (
-  storageStatus: string | null,
-  storageKey: string | null = KEY,
+  storageStatus: string,
+  storedFileKey: string | null = KEY,
+  storedFileUntil: Date | null = null,
 ) => ({
   id: ITEM_ID,
   userId: USER_ID,
@@ -31,8 +33,12 @@ const row = (
   sourceFormat: 'csv',
   targetFormat: 'json',
   storageStatus,
-  storageKey,
+  storedFileKey,
+  storedFileUntil,
 });
+/** An `available` row that expires in `ms` from now. */
+const available = (ms = 60_000) =>
+  row('available', KEY, new Date(Date.now() + ms));
 
 /**
  * The temp folder is real: "readable after its file is deleted" is a promise of the file system. HTTP
@@ -54,7 +60,7 @@ describe('SavedResultReader', () => {
     return stream;
   };
   const open = (userId = USER_ID, itemId = ITEM_ID) =>
-    reader.open(userId, itemId, client.signal);
+    reader.open(ownAccess(userId), itemId, client.signal);
   const UNAVAILABLE = { status: 503, code: 'service_unavailable' };
 
   beforeEach(async () => {
@@ -62,7 +68,7 @@ describe('SavedResultReader', () => {
     base = await mkdtemp(join(tmpdir(), 'saved-result-reader-spec-'));
     root = join(base, 'root');
     client = new AbortController();
-    repository.findOneBy.mockResolvedValue(row('stored'));
+    repository.findOneBy.mockResolvedValue(available());
     registry.find.mockReturnValue({
       contentType: 'application/json',
       extension: 'json',
@@ -95,7 +101,7 @@ describe('SavedResultReader', () => {
     expect(errors.join('\n')).not.toContain('secret-key');
   });
 
-  describe('a stored result', () => {
+  describe('an available result', () => {
     it('gives its content, size, type and a neutral file name', async () => {
       const { stream, ...file } = await open();
 
@@ -163,14 +169,24 @@ describe('SavedResultReader', () => {
     );
 
     it.each([
-      ['pending', KEY, 409, 'conflict'],
-      ['expired', null, 410, 'gone'],
-      ['failed', KEY, 404, 'not_found'],
-      [null, null, 404, 'not_found'], // never saved
+      ['pending', KEY, 409, 'file_not_ready'],
+      ['error', KEY, 404, 'not_found'],
+      ['not_requested', null, 404, 'not_found'], // never saved, or cleaned up
     ])('state %s → its own answer', async (state, key, status, code) => {
       repository.findOneBy.mockResolvedValue(row(state, key));
 
       await expect(open()).rejects.toMatchObject({ status, code });
+    });
+
+    it('expired, but not deleted yet → 404 from the exact moment on', async () => {
+      const until = new Date('2027-01-01T00:00:00.000Z');
+      repository.findOneBy.mockResolvedValue(row('available', KEY, until));
+      jest.spyOn(Date, 'now').mockReturnValue(until.getTime());
+
+      await expect(open()).rejects.toMatchObject({
+        status: 404,
+        code: 'not_found',
+      });
     });
   });
 

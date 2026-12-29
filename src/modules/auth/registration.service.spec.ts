@@ -60,6 +60,8 @@ describe('RegistrationService', () => {
     id: 'u1',
     email: 'a@example.com',
     passwordHash: '$argon2id$hash',
+    displayName: null,
+    photoKey: null,
     status,
     createdAt: new Date(),
     updatedAt: new Date(),

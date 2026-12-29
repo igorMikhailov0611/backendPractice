@@ -42,14 +42,14 @@ export class TransformationsEraser implements UserDataEraser {
   async erase(userId: string): Promise<EraseResult> {
     for (;;) {
       const saved = await this.transformations.find({
-        where: { userId, storageKey: Not(IsNull()) },
-        select: { id: true, storageKey: true },
+        where: { userId, storedFileKey: Not(IsNull()) },
+        select: { id: true, storedFileKey: true },
         take: ERASE_BATCH_SIZE,
       });
       if (saved.length === 0) break;
 
       const results = await Promise.all(
-        saved.map(({ storageKey }) => this.storage.delete(storageKey!)),
+        saved.map(({ storedFileKey }) => this.storage.delete(storedFileKey!)),
       );
       const gone = saved.filter((_, i) => results[i].status !== 'unavailable');
       if (gone.length > 0) {
@@ -61,7 +61,7 @@ export class TransformationsEraser implements UserDataEraser {
     }
 
     // Only rows without a file: a row with a key must never go before its file.
-    await this.transformations.delete({ userId, storageKey: IsNull() });
+    await this.transformations.delete({ userId, storedFileKey: IsNull() });
     return { result: 'succeeded', code: 'transformations_deleted' };
   }
 }
